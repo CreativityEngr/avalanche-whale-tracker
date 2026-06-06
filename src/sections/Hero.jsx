@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { formatCompactCurrency } from "../utils/formatters.js";
 import TimeframeSwitcher from "../components/TimeframeSwitcher.jsx";
@@ -11,31 +12,59 @@ export default function Hero({ data, loading, timeframe, onTimeframeChange, refr
     ? formatCompactCurrency(movement.usdValue)
     : "Monitoring the moves";
   const primaryTone = hasMovement ? "text-emerald-300" : "text-white";
+  const previousVolume = useRef({ timeframe: null, value: null });
+  const [volumeGlow, setVolumeGlow] = useState(false);
+
+  useEffect(() => {
+    const currentValue = Number(movement?.usdValue || 0);
+    if (!hasMovement || !Number.isFinite(currentValue) || currentValue <= 0) {
+      previousVolume.current = { timeframe, value: null };
+      return undefined;
+    }
+
+    const previous = previousVolume.current;
+    const isSameTimeframe = previous.timeframe === timeframe;
+    const increased =
+      isSameTimeframe &&
+      previous.value !== null &&
+      currentValue > previous.value * 1.0005;
+
+    previousVolume.current = { timeframe, value: currentValue };
+
+    if (!increased) {
+      return undefined;
+    }
+
+    setVolumeGlow(true);
+    const timeoutId = window.setTimeout(() => setVolumeGlow(false), 1100);
+    return () => window.clearTimeout(timeoutId);
+  }, [hasMovement, movement?.usdValue, timeframe]);
 
   return (
     <section
       id="top"
-      className="relative flex min-h-screen items-center overflow-hidden bg-ink-950 pt-28"
+      className="relative flex min-h-screen items-center overflow-hidden bg-ink-950 pt-24 sm:pt-28"
     >
       <div className="absolute inset-0 bg-radial-red" />
       <div className="absolute inset-0 bg-cinematic-grid bg-[length:48px_48px] opacity-60" />
       <div className="absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-ink-950 to-transparent" />
 
-      <div className="section-shell relative z-10 grid items-center gap-14 pb-20 lg:grid-cols-[1fr_0.84fr]">
+      <div className="section-shell relative z-10 grid items-center gap-8 pb-14 sm:gap-10 sm:pb-20 lg:grid-cols-[0.95fr_0.92fr] lg:gap-14">
         <motion.div
           initial={{ opacity: 0, y: 28 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, ease: "easeOut" }}
+          className="order-2 lg:order-1"
         >
-          <p className="eyebrow">Avalanche whale intelligence</p>
-          <h1 className="mt-6 max-w-4xl text-5xl font-semibold leading-tight tracking-normal text-white sm:text-6xl lg:text-7xl">
+          <p className="eyebrow text-avax-red">Avalanche whale intelligence</p>
+          <h1 className="mt-4 max-w-4xl text-4xl font-semibold leading-[1.04] tracking-normal text-white sm:mt-6 sm:text-6xl lg:text-7xl">
             Track Avalanche whale activity in real time.
           </h1>
-          <p className="mt-7 max-w-2xl text-lg leading-8 text-slatecopy-muted sm:text-xl">
+          <p className="mt-5 max-w-2xl text-base leading-7 text-slatecopy-muted sm:mt-7 sm:text-xl sm:leading-8">
             Monitor major AVAX movements, smart money flows, and institutional
             wallet activity across the Avalanche ecosystem.
           </p>
-          <div className="mt-10 flex flex-wrap gap-3">
+          <div className="mt-7 grid gap-3 sm:mt-10 sm:flex sm:flex-wrap">
             <a
               href="/holders"
               onClick={(event) => {
@@ -44,15 +73,15 @@ export default function Hero({ data, loading, timeframe, onTimeframeChange, refr
                   onNavigate("/holders");
                 }
               }}
-              className="rounded-full bg-avax-red px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:bg-[#ff5253]"
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-avax-red px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:bg-[#ff5253]"
             >
-              View Top Holders
+              View Top Holders <span className="text-lg leading-none">›</span>
             </a>
             <a
               href="#native-whales"
-              className="rounded-full border border-white/10 bg-white/[0.04] px-6 py-3 text-sm font-semibold text-white backdrop-blur-xl transition hover:bg-white/[0.08]"
+              className="inline-flex items-center justify-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-6 py-3 text-sm font-semibold text-white backdrop-blur-xl transition hover:bg-white/[0.08]"
             >
-              Top whales
+              Top whales <span className="text-lg leading-none">›</span>
             </a>
           </div>
         </motion.div>
@@ -61,36 +90,56 @@ export default function Hero({ data, loading, timeframe, onTimeframeChange, refr
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
           transition={{ delay: 0.15, duration: 0.8, ease: "easeOut" }}
-          className="relative"
+          className="relative order-1 lg:order-2"
         >
-          <div className="glass-panel rounded-[2rem] p-5">
-            <div className="rounded-[1.5rem] border border-white/10 bg-ink-900/70 p-5">
-              <div className="flex items-center justify-between border-b border-white/10 pb-5">
+          <div className="rounded-[1.65rem] border border-avax-red/30 bg-ink-900/78 p-5 shadow-[0_0_70px_rgba(232,65,66,0.12),inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-2xl sm:rounded-[2rem] sm:p-7">
+            <div>
+              <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-5">
                 <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-slatecopy-muted">
+                  <p className="text-[0.68rem] uppercase tracking-[0.28em] text-slatecopy-muted sm:text-xs">
                     {timeframeLabel} whale cumulative moves
                   </p>
                 </div>
-                <div className="rounded-full border border-avax-red/30 bg-avax-red/10 px-3 py-1 text-xs font-semibold text-avax-red">
+                <div className="shrink-0 rounded-full border border-avax-red/30 bg-avax-red/10 px-3 py-1 text-xs font-semibold text-avax-red">
                   C-Chain
                 </div>
               </div>
 
-              <div className="py-7">
+              <div className="py-6 sm:py-7">
                 {loading ? (
                   <HeroCompositionSkeleton />
                 ) : hasMovement ? (
                   <>
-                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                      <p className={`text-5xl font-semibold tracking-normal ${primaryTone} sm:text-6xl`}>
+                    <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                      <motion.p
+                        animate={
+                          volumeGlow
+                            ? {
+                                textShadow:
+                                  "0 0 34px rgba(52, 211, 153, 0.45)",
+                                filter:
+                                  "drop-shadow(0 0 18px rgba(52, 211, 153, 0.35))",
+                              }
+                            : {
+                                textShadow:
+                                  "0 0 0 rgba(52, 211, 153, 0)",
+                                filter:
+                                  "drop-shadow(0 0 0 rgba(52, 211, 153, 0))",
+                              }
+                        }
+                        transition={{ duration: 0.8, ease: "easeOut" }}
+                        className={`min-w-0 shrink text-[clamp(3.25rem,15vw,5.1rem)] font-semibold leading-none tracking-normal ${primaryTone} sm:text-6xl lg:text-[clamp(4.1rem,5.2vw,5.15rem)]`}
+                      >
                         {primaryLine}
-                      </p>
-                      <TimeframeSwitcher
-                        value={timeframe}
-                        onChange={onTimeframeChange}
-                        loading={refreshing}
-                        compact
-                      />
+                      </motion.p>
+                      <div className="shrink-0 self-start xl:self-center">
+                        <TimeframeSwitcher
+                          value={timeframe}
+                          onChange={onTimeframeChange}
+                          loading={refreshing}
+                          compact
+                        />
+                      </div>
                     </div>
                     <CompositionBar composition={composition} />
                     <div className="mt-5 space-y-3">
@@ -157,7 +206,7 @@ function getAssetTone(symbol) {
 
 function CompositionBar({ composition }) {
   return (
-    <div className="mt-6 flex h-2 overflow-hidden rounded-full bg-white/[0.06]">
+    <div className="mt-5 flex h-2.5 overflow-hidden rounded-full bg-white/[0.06] sm:mt-6">
       {composition.map((asset) => (
         <div
           key={asset.symbol}
@@ -171,9 +220,9 @@ function CompositionBar({ composition }) {
 
 function CompositionRow({ asset }) {
   return (
-    <div className="grid grid-cols-[0.8fr_1fr_0.5fr] items-center gap-4 border-t border-white/10 pt-3 text-sm">
+    <div className="grid grid-cols-[0.8fr_1fr_0.45fr] items-center gap-3 border-t border-white/10 py-3 text-sm sm:gap-4">
       <div className="flex items-center gap-3">
-        <span className={`h-2 w-2 rounded-full ${asset.tone}`} />
+        <span className={`h-2.5 w-2.5 rounded-full ${asset.tone}`} />
         <span className="font-semibold text-white">{asset.symbol}</span>
       </div>
       <span className="text-right font-medium text-slatecopy">

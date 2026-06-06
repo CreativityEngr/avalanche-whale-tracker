@@ -11,7 +11,8 @@ export default function TimeframeSwitcher({ value, onChange, loading, compact = 
     ? "flex justify-start sm:justify-end"
     : "section-shell pb-4 pt-2";
   const wrapClass = compact ? "" : "flex justify-center";
-  const buttonSize = compact ? "h-8 w-14 text-xs" : "h-9 w-16 text-sm";
+  const buttonSize = compact ? "h-8 w-12 text-xs" : "h-9 w-16 text-sm";
+  const dotClass = compact ? "ml-0.5 mr-1.5" : "ml-1 mr-2";
 
   return (
     <section className={shellClass}>
@@ -41,7 +42,7 @@ export default function TimeframeSwitcher({ value, onChange, loading, compact = 
             );
           })}
           <span
-            className={`ml-1 mr-2 h-1.5 w-1.5 rounded-full bg-avax-red transition duration-300 ${
+            className={`${dotClass} h-1.5 w-1.5 rounded-full bg-avax-red transition duration-300 ${
               loading ? "animate-pulse shadow-[0_0_18px_rgba(232,65,66,0.8)]" : "opacity-70"
             }`}
           />

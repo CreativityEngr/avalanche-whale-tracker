@@ -12,11 +12,14 @@ export default function LiveWhaleFeed({ data, loading, error }) {
   const visibleWhales = whales.slice(0, 12);
 
   return (
-    <section id="feed" className="section-shell py-16">
-      <div className="mb-10 text-center">
-        <h2 className="text-3xl font-semibold uppercase tracking-[0.28em] text-slatecopy-muted sm:text-4xl">
+    <section id="feed" className="section-shell py-12 sm:py-16">
+      <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4 sm:mb-10 sm:block sm:border-0 sm:pb-0 sm:text-center">
+        <h2 className="text-base font-semibold uppercase tracking-[0.34em] text-slatecopy-muted sm:text-3xl sm:tracking-[0.28em] lg:text-4xl">
           Live whale feed
         </h2>
+        <span className="rounded-full border border-avax-red/30 bg-avax-red/10 px-3 py-1 text-xs font-semibold text-white sm:hidden">
+          Live
+        </span>
       </div>
 
       {error ? (
@@ -25,7 +28,7 @@ export default function LiveWhaleFeed({ data, loading, error }) {
         </div>
       ) : null}
 
-      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+      <div className="grid gap-3.5 sm:gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {loading || !whales.length
           ? Array.from({ length: 12 }, (_, item) => <WhaleSkeleton key={item} />)
           : visibleWhales.map((transfer, index) => (
@@ -50,11 +53,11 @@ function WhaleCard({ transfer, index }) {
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, margin: "-80px" }}
       transition={{ delay: index * 0.05, duration: 0.55 }}
-      className={`glass-panel min-h-[300px] rounded-3xl p-5 transition duration-300 hover:border-white/15 hover:bg-white/[0.06] sm:p-6 xl:min-h-[318px] 2xl:min-h-[300px] ${secondary ? "opacity-90 hover:opacity-100" : "hover:shadow-[0_0_44px_rgba(232,65,66,0.08)]"}`}
+      className={`glass-panel min-h-0 rounded-[1.35rem] p-4 transition duration-300 hover:-translate-y-0.5 hover:border-white/15 hover:bg-white/[0.06] sm:min-h-[280px] sm:rounded-3xl sm:p-5 xl:min-h-[292px] 2xl:min-h-[280px] ${secondary ? "opacity-90 hover:opacity-100" : "hover:shadow-[0_0_44px_rgba(232,65,66,0.08)]"}`}
     >
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-3">
         <span
-          className={`rounded-full border px-3 py-1 text-xs font-semibold ${getTypeTone(
+          className={`rounded-full border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.08em] sm:py-1 sm:normal-case sm:tracking-normal ${getTypeTone(
             transfer.type,
           )}`}
         >
@@ -65,19 +68,19 @@ function WhaleCard({ transfer, index }) {
         </span>
       </div>
 
-      <div className="mt-6 flex items-start gap-4">
+      <div className="mt-5 flex items-center gap-4 sm:mt-6 sm:items-start">
         <AssetIcon asset={transfer.asset} />
         <div className="min-w-0">
-          <p className={`truncate text-3xl font-semibold leading-tight ${movementTone}`}>
+          <p className={`truncate text-3xl font-semibold leading-tight ${movementTone} sm:text-4xl 2xl:text-[2.65rem]`}>
             {formatTokenAmount(transfer.amount, transfer.asset)}
           </p>
-          <p className="mt-1.5 text-lg text-slatecopy-muted">
+          <p className="mt-1.5 text-base text-slatecopy-muted sm:text-lg">
             {formatCompactCurrency(transfer.usdValue)}
           </p>
         </div>
       </div>
 
-      <div className="mt-6 space-y-3 border-t border-white/10 pt-4">
+      <div className="mt-5 space-y-2.5 border-t border-white/10 pt-4 sm:mt-7 sm:space-y-3 sm:pt-5">
         <AddressRow label="From" address={transfer.from} value={getIdentityName(transfer, "from")} />
         <AddressRow label="To" address={transfer.to} value={getIdentityName(transfer, "to")} />
       </div>
@@ -86,7 +89,7 @@ function WhaleCard({ transfer, index }) {
         href={`https://snowtrace.io/tx/${transfer.hash}`}
         target="_blank"
         rel="noreferrer"
-        className="mt-5 inline-flex text-sm font-semibold text-white/90 transition hover:text-avax-red"
+        className="mt-4 inline-flex text-sm font-semibold text-white/90 transition hover:text-avax-red sm:mt-5"
       >
         View transaction
       </a>
@@ -115,7 +118,7 @@ function AssetIcon({ asset = "AVAX" }) {
 
   return (
     <span
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] shadow-[0_0_24px_rgba(255,255,255,0.05)]"
+      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] shadow-[0_0_24px_rgba(255,255,255,0.05)] sm:h-14 sm:w-14"
       aria-hidden="true"
     >
       {normalized === "AVAX" ? <AvaxIcon /> : null}
@@ -234,16 +237,16 @@ function isStableAsset(asset = "") {
 
 function WhaleSkeleton() {
   return (
-    <div className="glass-panel min-h-[300px] rounded-3xl p-5 shadow-[0_0_48px_rgba(232,65,66,0.05)] sm:p-6 xl:min-h-[318px] 2xl:min-h-[300px]">
+    <div className="glass-panel min-h-0 rounded-[1.35rem] p-4 shadow-[0_0_48px_rgba(232,65,66,0.05)] sm:min-h-[280px] sm:rounded-3xl sm:p-5 xl:min-h-[292px] 2xl:min-h-[280px]">
       <div className="flex justify-between">
         <div className="skeleton h-7 w-32" />
         <div className="skeleton h-4 w-20" />
       </div>
-      <div className="mt-7 space-y-3">
+      <div className="mt-5 space-y-3 sm:mt-7">
         <div className="skeleton h-9 w-44" />
         <div className="skeleton h-5 w-28" />
       </div>
-      <div className="mt-7 space-y-3 border-t border-white/10 pt-5">
+      <div className="mt-5 space-y-3 border-t border-white/10 pt-4 sm:mt-7 sm:pt-5">
         <div className="flex items-center justify-between">
           <div className="skeleton h-3 w-16" />
           <div className="skeleton h-4 w-28" />

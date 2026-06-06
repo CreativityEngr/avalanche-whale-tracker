@@ -19,9 +19,9 @@ export default function Navbar({ data, onNavigate }) {
       initial={{ y: -24, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ duration: 0.7, ease: "easeOut" }}
-      className="fixed left-0 right-0 top-4 z-50 px-5"
+      className="fixed left-0 right-0 top-3 z-50 px-3 sm:top-4 sm:px-5"
     >
-      <nav className="mx-auto flex max-w-6xl items-center justify-between gap-4 rounded-full border border-white/10 bg-ink-950/75 px-3 py-3 shadow-glass backdrop-blur-2xl transition duration-300 hover:border-white/15 sm:px-5">
+      <nav className="mx-auto flex max-w-6xl items-center justify-between gap-2 rounded-full border border-white/10 bg-ink-950/78 px-3 py-3 shadow-glass backdrop-blur-2xl transition duration-300 hover:border-white/15 sm:gap-4 sm:px-5">
         <a
           href="/"
           onClick={(event) => {
@@ -30,11 +30,19 @@ export default function Navbar({ data, onNavigate }) {
               onNavigate("/");
             }
           }}
-          className="flex min-w-0 items-center gap-3"
+          className="flex min-w-0 items-center gap-2.5 sm:gap-3"
         >
-          <WhaleFinLogo className="h-7 w-7" />
-          <span className="hidden text-sm font-semibold tracking-normal text-white sm:block">
-            Avalanche Whale Tracker
+          <WhaleFinLogo className="h-10 w-10 shrink-0 sm:h-7 sm:w-7" />
+          <span className="min-w-0 leading-tight text-white">
+            <span className="block truncate text-sm font-semibold tracking-tight sm:hidden">
+              Avalanche
+            </span>
+            <span className="block truncate text-xs font-medium text-slatecopy-muted sm:hidden">
+              Whale Tracker
+            </span>
+            <span className="hidden text-sm font-semibold tracking-normal sm:block">
+              Avalanche Whale Tracker
+            </span>
           </span>
         </a>
 
@@ -74,7 +82,7 @@ export default function Navbar({ data, onNavigate }) {
 
         <a
           href="/#feed"
-          className="rounded-full border border-avax-red/40 bg-avax-red/10 px-4 py-2 text-sm font-semibold text-white transition duration-300 hover:border-avax-red/60 hover:bg-avax-red/20 hover:shadow-[0_0_28px_rgba(232,65,66,0.14)]"
+          className="rounded-full border border-avax-red/40 bg-avax-red/10 px-3 py-2 text-sm font-semibold text-white transition duration-300 hover:border-avax-red/60 hover:bg-avax-red/20 hover:shadow-[0_0_28px_rgba(232,65,66,0.14)] sm:px-4"
         >
           Live feed
         </a>
@@ -83,7 +91,7 @@ export default function Navbar({ data, onNavigate }) {
   );
 }
 
-function MarketIndicator({ price, change24h, hasPrice }) {
+function MarketIndicator({ price, change24h, hasPrice, compact = false }) {
   const hasChange = hasPrice && Number.isFinite(change24h);
   const changeTone = change24h >= 0 ? "text-emerald-300" : "text-avax-red";
   const priceDirection = usePriceDirection(price);
@@ -105,7 +113,7 @@ function MarketIndicator({ price, change24h, hasPrice }) {
             : "rgba(255, 255, 255, 0.1)",
       }}
       transition={{ duration: 0.85, ease: "easeOut" }}
-      className="flex items-center gap-2 rounded-full border bg-white/[0.035] px-3 py-2 text-xs"
+      className={`flex items-center gap-2 rounded-full border bg-white/[0.035] py-2 text-xs ${compact ? "px-2.5" : "px-3"}`}
     >
       <span className="relative flex h-2 w-2">
         <motion.span

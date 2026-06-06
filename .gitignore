@@ -4,4 +4,6 @@ server/.cache/
 .env
 .env.local
 npm-debug.log*
+server.out.log
+server.err.log
 .DS_Store
