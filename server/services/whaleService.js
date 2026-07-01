@@ -51,11 +51,11 @@ const HIGH_VALUE_ACTIVITY_FALLBACK_USD = 25000;
 const HIGH_VALUE_ACTIVITY_TARGET_ROWS = 18;
 const ROLLING_INTELLIGENCE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const LONG_TERM_NATIVE_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
-const TOP_HOLDER_TIMEOUT_COLD_MS = 28000;
-const TOP_HOLDER_TIMEOUT_WARM_MS = 12000;
-const NATIVE_WHALE_TIMEOUT_COLD_MS = 7000;
-const NATIVE_WHALE_TIMEOUT_WARM_MS = 5000;
-const HERO_HOLDER_TRANSFER_TIMEOUT_MS = 22000;
+const TOP_HOLDER_TIMEOUT_COLD_MS = 7000;
+const TOP_HOLDER_TIMEOUT_WARM_MS = 2500;
+const NATIVE_WHALE_TIMEOUT_COLD_MS = 4000;
+const NATIVE_WHALE_TIMEOUT_WARM_MS = 1500;
+const HERO_HOLDER_TRANSFER_TIMEOUT_MS = 6000;
 const SPOTLIGHT_PIN_MS = 10 * 60 * 1000;
 const SIGNIFICANT_SCORE_IMPROVEMENT = 1.25;
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -199,6 +199,8 @@ const MOVEMENT_SUMMARY_FLOOR_CACHE_FILE = path.join(
 const MAX_WHALE_REGISTRY_VERIFICATIONS = 36;
 const WHALE_REGISTRY_CONCURRENCY = 6;
 const PROVIDER_TIMEOUT_MS = 6500;
+const ROLLING_AVAX_DISCOVERY_TIMEOUT_MS = 2500;
+const IDENTITY_ENRICH_TIMEOUT_MS = 2500;
 const DISCOVERY_RESPONSE_BUDGET_MS = {
   "24h": 9000,
   "7d": 11000,
@@ -4330,16 +4332,23 @@ async function fetchRollingFocusedAvaxTransfers(cutoffMs, whaleThreshold) {
     return rollingAvaxTransferCache.transfers;
   }
 
-  const transfers = await fetchFocusedAvaxTransfers(
-    { ...TIMEFRAMES["24h"], spotlightWavaxPages: 120 },
-    cutoffMs,
-    whaleThreshold,
+  const cachedTransfers = rollingAvaxTransferCache.transfers || [];
+  const transfers = await withTimeout(
+    fetchFocusedAvaxTransfers(
+      { ...TIMEFRAMES["24h"], spotlightWavaxPages: 120 },
+      cutoffMs,
+      whaleThreshold,
+    ),
+    ROLLING_AVAX_DISCOVERY_TIMEOUT_MS,
+    cachedTransfers,
   );
 
-  rollingAvaxTransferCache = {
-    transfers,
-    expiresAt: Date.now() + whaleCacheMs,
-  };
+  if (transfers.length) {
+    rollingAvaxTransferCache = {
+      transfers,
+      expiresAt: Date.now() + whaleCacheMs,
+    };
+  }
 
   return transfers;
 }
@@ -4355,13 +4364,6 @@ function getCachedPayload(timeframe, options = {}) {
     hydratePayloadFromStableCaches(cached.payload),
   );
   const isStale = Date.now() > cached.expiresAt;
-  if (
-    options.allowStale &&
-    isStale &&
-    isThinWhaleFeedPayload(hydratedPayload, timeframe)
-  ) {
-    return null;
-  }
 
   const movementSummary = reconcileMovementSummaryFloor(
     timeframe,
@@ -4495,9 +4497,12 @@ function stampPayloadMovementSummary(payload) {
 function getPayloadCacheTtl(payload) {
   const hasHolderLayer =
     payload.topAvaxHolders?.length && payload.nativeAvaxWhales?.length;
-  const hasFeedLayer = hasUsableWhaleFeedPayload(payload);
+  const hasLiveLayer =
+    hasUsableWhaleFeedPayload(payload) ||
+    payload.highValueActivity?.length ||
+    Number(payload.movementSummary?.usdValue || 0) > 0;
 
-  return hasHolderLayer && hasFeedLayer ? whaleCacheMs : Math.min(5000, whaleCacheMs);
+  return hasHolderLayer && hasLiveLayer ? whaleCacheMs : Math.min(5000, whaleCacheMs);
 }
 
 function hasUsableWhaleFeedPayload(payload) {
@@ -5566,10 +5571,14 @@ async function computeWhaleIntelligence(resolvedTimeframe, options = {}) {
   }), (items) => stageDetails([["normalizedRolling", items]]));
   const [identified, identifiedRolling] = await trace.time(
     "identity.enrich.parallel",
-    () => Promise.all([
-      enrichTransferIdentities(normalized),
-      enrichTransferIdentities(normalizedRolling),
-    ]),
+    () => withTimeout(
+      Promise.all([
+        enrichTransferIdentities(normalized),
+        enrichTransferIdentities(normalizedRolling),
+      ]),
+      IDENTITY_ENRICH_TIMEOUT_MS,
+      [normalized, normalizedRolling],
+    ),
     ([current, rolling]) => stageDetails([
       ["identified", current],
       ["identifiedRolling", rolling],
