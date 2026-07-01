@@ -97,7 +97,7 @@ function normalizeEntityLabel(label = "") {
   const clean = label.replace(/\s+/g, " ").trim();
 
   if (/^wintermute\s*:/i.test(clean)) {
-    return clean;
+    return "Wintermute";
   }
 
   if (/^ace\s*:/i.test(clean)) {
@@ -106,10 +106,6 @@ function normalizeEntityLabel(label = "") {
 
   for (const exchange of EXCHANGE_ALIASES) {
     if (exchange.patterns.some((pattern) => pattern.test(clean))) {
-      if (/hot wallet|deposit|withdrawal|cold wallet|wallet\s*\d+/i.test(clean)) {
-        return `${exchange.canonical} Hot Wallet`;
-      }
-
       return exchange.canonical;
     }
   }
@@ -165,6 +161,25 @@ function setCachedIdentity(address, identity) {
   });
 
   return identity;
+}
+
+function resolveLocalAddressIdentity(address) {
+  if (!address) {
+    return null;
+  }
+
+  const normalized = address.toLowerCase();
+  if (knownTokenContracts.has(normalized)) {
+    return normalizeIdentity(address, {
+      label: "Token Contract",
+      entityType: "token",
+      source: "local-token-contract",
+      verified: true,
+    });
+  }
+
+  const local = localAddressIndex.get(normalized);
+  return local ? normalizeIdentity(address, local) : null;
 }
 
 async function resolveAddressIdentity(address, contextName = "") {
@@ -312,4 +327,5 @@ module.exports = {
   inferEntityType,
   shortAddress,
   normalizeEntityLabel,
+  resolveLocalAddressIdentity,
 };
