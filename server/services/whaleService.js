@@ -199,6 +199,11 @@ const MOVEMENT_SUMMARY_FLOOR_CACHE_FILE = path.join(
 const MAX_WHALE_REGISTRY_VERIFICATIONS = 36;
 const WHALE_REGISTRY_CONCURRENCY = 6;
 const PROVIDER_TIMEOUT_MS = 6500;
+const DISCOVERY_RESPONSE_BUDGET_MS = {
+  "24h": 9000,
+  "7d": 11000,
+  "30d": 13000,
+};
 
 hydrateMovementSummaryFloorCache();
 
@@ -219,6 +224,25 @@ async function withTimeout(promise, timeoutMs, fallbackValue) {
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+function getDiscoveryResponseBudgetMs(timeframe) {
+  return DISCOVERY_RESPONSE_BUDGET_MS[timeframe] || DISCOVERY_RESPONSE_BUDGET_MS["24h"];
+}
+
+function createDiscoveryTimeoutResults() {
+  return [
+    { status: "fulfilled", value: [] },
+    {
+      status: "fulfilled",
+      value: {
+        transfers: [],
+        warnings: ["discovery: response budget exceeded"],
+      },
+    },
+    { status: "fulfilled", value: [] },
+    { status: "fulfilled", value: rollingAvaxTransferCache.transfers || [] },
+  ];
 }
 
 async function mapWithConcurrency(items, limit, mapper) {
@@ -5244,22 +5268,102 @@ function getLongerTimeframes(timeframe) {
   return [];
 }
 
-async function getWhaleIntelligence(timeframe = "24h") {
+function createPerformanceTrace(enabled, metadata = {}) {
+  const startedAt = Date.now();
+  const stages = [];
+
+  return {
+    enabled: Boolean(enabled),
+    stage(name, ms, details = {}) {
+      if (!this.enabled) {
+        return;
+      }
+
+      stages.push({
+        name,
+        ms,
+        atMs: Date.now() - startedAt,
+        ...details,
+      });
+    },
+    async time(name, fn, detailsFactory) {
+      const stageStartedAt = Date.now();
+      const result = await fn();
+      const details = typeof detailsFactory === "function"
+        ? detailsFactory(result) || {}
+        : {};
+      this.stage(name, Date.now() - stageStartedAt, details);
+      return result;
+    },
+    toJSON(extra = {}) {
+      return {
+        ...metadata,
+        ...extra,
+        totalMs: Date.now() - startedAt,
+        stages,
+      };
+    },
+  };
+}
+
+function withPerformanceTrace(payload, trace, details = {}) {
+  if (!trace?.enabled || !payload) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    performance: trace.toJSON(details),
+  };
+}
+
+async function getWhaleIntelligence(timeframe = "24h", options = {}) {
+  const trace = createPerformanceTrace(options.includePerformance, {
+    requestedTimeframe: timeframe,
+  });
   const resolvedTimeframe = resolveTimeframe(timeframe);
-  const cached = getCachedPayload(resolvedTimeframe);
-  if (cached) {
-    return cached;
+  trace.stage("request.parse", 0, { resolvedTimeframe });
+
+  if (!options.forceRefresh) {
+    const cacheStartedAt = Date.now();
+    const cached = getCachedPayload(resolvedTimeframe);
+    trace.stage("cache.lookup.fresh", Date.now() - cacheStartedAt, {
+      hit: Boolean(cached),
+    });
+    if (cached) {
+      return withPerformanceTrace(cached, trace, {
+        cache: "fresh",
+        timeframe: resolvedTimeframe,
+      });
+    }
   }
 
-  const stale = getCachedPayload(resolvedTimeframe, { allowStale: true });
-  if (stale) {
-    refreshTimeframeInBackground(resolvedTimeframe);
-    return stale;
+  if (!options.forceRefresh) {
+    const staleStartedAt = Date.now();
+    const stale = getCachedPayload(resolvedTimeframe, { allowStale: true });
+    trace.stage("cache.lookup.stale", Date.now() - staleStartedAt, {
+      hit: Boolean(stale),
+    });
+    if (stale) {
+      refreshTimeframeInBackground(resolvedTimeframe);
+      return withPerformanceTrace(stale, trace, {
+        cache: "stale",
+        timeframe: resolvedTimeframe,
+      });
+    }
+  } else {
+    trace.stage("cache.bypass", 0, { forceRefresh: true });
   }
 
-  const payload = await refreshTimeframePayload(resolvedTimeframe);
+  const payload = await refreshTimeframePayload(resolvedTimeframe, {
+    trace,
+    forceRefresh: options.forceRefresh,
+  });
   prewarmTimeframes(resolvedTimeframe);
-  return payload;
+  return withPerformanceTrace(payload, trace, {
+    cache: "refreshed",
+    timeframe: resolvedTimeframe,
+  });
 }
 
 function countSummaryAssets(summary) {
@@ -5292,49 +5396,104 @@ function prewarmTimeframes(currentTimeframe) {
   }
 }
 
-async function refreshTimeframePayload(resolvedTimeframe) {
-  if (refreshingTimeframes.has(resolvedTimeframe)) {
+async function refreshTimeframePayload(resolvedTimeframe, options = {}) {
+  const { trace, forceRefresh = false } = options;
+
+  if (!forceRefresh && refreshingTimeframes.has(resolvedTimeframe)) {
+    trace?.stage("refresh.joinInFlight", 0, { timeframe: resolvedTimeframe });
     return refreshingTimeframes.get(resolvedTimeframe);
   }
 
-  const refresh = computeWhaleIntelligence(resolvedTimeframe)
+  const refresh = computeWhaleIntelligence(resolvedTimeframe, { trace })
     .finally(() => {
       refreshingTimeframes.delete(resolvedTimeframe);
     });
+
+  if (forceRefresh) {
+    return refresh;
+  }
 
   refreshingTimeframes.set(resolvedTimeframe, refresh);
   return refresh;
 }
 
-async function computeWhaleIntelligence(resolvedTimeframe) {
+async function computeWhaleIntelligence(resolvedTimeframe, options = {}) {
+  const { trace = createPerformanceTrace(false) } = options;
+  const stageDetails = (items = []) => ({
+    counts: Object.fromEntries(
+      items.map(([name, value]) => [
+        name,
+        Array.isArray(value) ? value.length : Number(value || 0),
+      ]),
+    ),
+  });
   const warmState = Boolean(timeframeCache.get(resolvedTimeframe)?.payload);
   const config = getScanConfig(resolvedTimeframe, warmState);
   const cutoffMs = Date.now() - config.windowMs;
   const rollingCutoffMs = Date.now() - ROLLING_INTELLIGENCE_WINDOW_MS;
 
-  const [price, covalent] = await Promise.all([
+  const [price, covalent] = await trace.time("priceAndCovalent.parallel", () => Promise.all([
     getAvaxPriceUsd(),
     enrichWithCovalent(),
+  ]));
+  const highValueActivityPromise = trace.time(
+    "highValueActivity.stream",
+    () => getHighValueActivityStream(price.price, {
+      waitForFresh: !highValueActivityCache.activity.length,
+    }),
+    (activity) => stageDetails([["highValueActivity", activity]]),
+  );
+
+  const discoveryBudgetMs = getDiscoveryResponseBudgetMs(resolvedTimeframe);
+  const discoveryResultsPromise = Promise.allSettled([
+    trace.time(
+      "discovery.transactions",
+      () => fetchLatestTransactions({
+        pageSize: 100,
+        pageLimit: config.txPages,
+        cutoffMs,
+      }),
+      (items) => stageDetails([["transactions", items]]),
+    ),
+    trace.time(
+      "discovery.tokenTransfers",
+      () => fetchTokenAssetTransfers(config, cutoffMs, whaleThresholdUsd),
+      (payload) => ({
+        counts: {
+          tokenTransfers: payload?.transfers?.length || 0,
+          warnings: payload?.warnings?.length || 0,
+        },
+      }),
+    ),
+    trace.time(
+      "discovery.focusedAvax",
+      () => fetchFocusedAvaxTransfers(config, cutoffMs, whaleThresholdUsd),
+      (items) => stageDetails([["focusedAvaxTransfers", items]]),
+    ),
+    trace.time(
+      "discovery.rollingAvax",
+      () => fetchRollingFocusedAvaxTransfers(rollingCutoffMs, whaleThresholdUsd),
+      (items) => stageDetails([["rollingAvaxTransfers", items]]),
+    ),
   ]);
-  const highValueActivityPromise = getHighValueActivityStream(price.price, {
-    waitForFresh: !highValueActivityCache.activity.length,
-  });
 
   const [
     transactionResult,
     transferResult,
     focusedAvaxResult,
     rollingAvaxResult,
-  ] = await Promise.allSettled([
-    fetchLatestTransactions({
-      pageSize: 100,
-      pageLimit: config.txPages,
-      cutoffMs,
+  ] = await trace.time(
+    "discovery.parallel",
+    () => withTimeout(
+      discoveryResultsPromise,
+      discoveryBudgetMs,
+      createDiscoveryTimeoutResults(),
+    ),
+    (results) => ({
+      timedOut: results?.[1]?.value?.warnings?.includes("discovery: response budget exceeded") || false,
+      budgetMs: discoveryBudgetMs,
     }),
-    fetchTokenAssetTransfers(config, cutoffMs, whaleThresholdUsd),
-    fetchFocusedAvaxTransfers(config, cutoffMs, whaleThresholdUsd),
-    fetchRollingFocusedAvaxTransfers(rollingCutoffMs, whaleThresholdUsd),
-  ]);
+  );
 
   const transactions =
     transactionResult.status === "fulfilled" ? transactionResult.value : [];
@@ -5363,7 +5522,8 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
     ...tokenTransferPayload.warnings,
   ].filter(Boolean);
 
-  const normalized = dedupeTransfers([
+  const normalized = trace.time
+    ? await trace.time("normalize.currentWindow", async () => dedupeTransfers([
     ...transactions.map((tx) => normalizeTransaction(tx, price.price)),
     ...tokenTransfers.map((transfer) => normalizeTokenTransfer(transfer, price.price)),
     ...focusedAvaxTransfers.map((transfer) => normalizeTokenTransfer(transfer, price.price)),
@@ -5376,8 +5536,22 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
       timestampMs >= cutoffMs &&
       tx.usdValue >= whaleThresholdUsd
     );
-  });
-  const normalizedRolling = dedupeTransfers([
+  }), (items) => stageDetails([["normalized", items]]))
+    : dedupeTransfers([
+      ...transactions.map((tx) => normalizeTransaction(tx, price.price)),
+      ...tokenTransfers.map((transfer) => normalizeTokenTransfer(transfer, price.price)),
+      ...focusedAvaxTransfers.map((transfer) => normalizeTokenTransfer(transfer, price.price)),
+    ]).filter((tx) => {
+      const timestampMs = new Date(tx.timestamp).getTime();
+      return (
+        tx.hash &&
+        tx.from &&
+        tx.to &&
+        timestampMs >= cutoffMs &&
+        tx.usdValue >= whaleThresholdUsd
+      );
+    });
+  const normalizedRolling = await trace.time("normalize.rollingWindow", async () => dedupeTransfers([
     ...normalized,
     ...rollingAvaxTransfers.map((transfer) => normalizeTokenTransfer(transfer, price.price)),
   ]).filter((tx) => {
@@ -5389,19 +5563,45 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
       timestampMs >= rollingCutoffMs &&
       tx.usdValue >= whaleThresholdUsd
     );
-  });
-  const identified = await enrichTransferIdentities(normalized);
-  const identifiedRolling = await enrichTransferIdentities(normalizedRolling);
-  const surfaceIdentified = identified.filter(isSurfaceableTransfer);
-  const surfaceIdentifiedRolling = identifiedRolling.filter(isSurfaceableTransfer);
+  }), (items) => stageDetails([["normalizedRolling", items]]));
+  const [identified, identifiedRolling] = await trace.time(
+    "identity.enrich.parallel",
+    () => Promise.all([
+      enrichTransferIdentities(normalized),
+      enrichTransferIdentities(normalizedRolling),
+    ]),
+    ([current, rolling]) => stageDetails([
+      ["identified", current],
+      ["identifiedRolling", rolling],
+    ]),
+  );
+  const [surfaceIdentified, surfaceIdentifiedRolling] = await trace.time(
+    "surface.filter",
+    async () => [
+      identified.filter(isSurfaceableTransfer),
+      identifiedRolling.filter(isSurfaceableTransfer),
+    ],
+    ([current, rolling]) => stageDetails([
+      ["surfaceIdentified", current],
+      ["surfaceIdentifiedRolling", rolling],
+    ]),
+  );
   let highValueActivity = await highValueActivityPromise;
-  let highValueActivityRolling = buildHighValueActivity(surfaceIdentifiedRolling);
-  const topAvaxHolders = await withTimeout(
-    buildTopAvaxHolders(highValueActivityRolling, price),
-    topHolderCache.holders.length
-      ? TOP_HOLDER_TIMEOUT_WARM_MS
-      : TOP_HOLDER_TIMEOUT_COLD_MS,
-    topHolderCache.holders,
+  let highValueActivityRolling = await trace.time(
+    "highValueActivity.rollingBuild",
+    async () => buildHighValueActivity(surfaceIdentifiedRolling),
+    (activity) => stageDetails([["highValueActivityRolling", activity]]),
+  );
+  const topAvaxHolders = await trace.time(
+    "holders.topAvax",
+    () => withTimeout(
+      buildTopAvaxHolders(highValueActivityRolling, price),
+      topHolderCache.holders.length
+        ? TOP_HOLDER_TIMEOUT_WARM_MS
+        : TOP_HOLDER_TIMEOUT_COLD_MS,
+      topHolderCache.holders,
+    ),
+    (holders) => stageDetails([["topAvaxHolders", holders]]),
   );
   if (!highValueActivity.length && highValueActivityCache.activity.length) {
     highValueActivity = highValueActivityCache.activity;
@@ -5414,19 +5614,34 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
     ...surfaceIdentifiedRolling,
     ...highValueActivityRolling,
   ]);
-  const whaleRegistry = await buildVerifiedWhaleRegistry(
-    feedIdentifiedRolling,
-    topAvaxHolders,
-    price.price,
+  const whaleRegistry = await trace.time(
+    "whaleRegistry.build",
+    () => buildVerifiedWhaleRegistry(
+      feedIdentifiedRolling,
+      topAvaxHolders,
+      price.price,
+    ),
+    (registry) => ({
+      whales: registry?.verifiedWhales?.size || registry?.size || 0,
+    }),
   );
-  let verifiedSurfaceIdentified = buildLiveWhaleFeedCandidates(
-    feedIdentified,
-    whaleRegistry,
-    { timeframe: resolvedTimeframe },
-  );
-  let verifiedSurfaceIdentifiedRolling = buildLiveWhaleFeedCandidates(
-    feedIdentifiedRolling,
-    whaleRegistry,
+  let [verifiedSurfaceIdentified, verifiedSurfaceIdentifiedRolling] = await trace.time(
+    "feed.candidates.initial",
+    async () => [
+      buildLiveWhaleFeedCandidates(
+        feedIdentified,
+        whaleRegistry,
+        { timeframe: resolvedTimeframe },
+      ),
+      buildLiveWhaleFeedCandidates(
+        feedIdentifiedRolling,
+        whaleRegistry,
+      ),
+    ],
+    ([current, rolling]) => stageDetails([
+      ["verifiedSurfaceIdentified", current],
+      ["verifiedSurfaceIdentifiedRolling", rolling],
+    ]),
   );
   const heroExchangeScanLimit = getHeroExchangeScanLimit(resolvedTimeframe);
   const heroExchangeNativeTransfersPromise = fetchSnowtraceHolderNativeTransfers(
@@ -5441,51 +5656,80 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
       concurrency: 4,
     },
   );
-  const [holderAssetTransfers, holderNativeTransfers, heroExchangeNativeTransfers] = await Promise.all([
-    withTimeout(
-      fetchHeroHolderAssetTransfers(
-        topAvaxHolders,
-        cutoffMs,
-        price.price,
-        resolvedTimeframe,
+  const [holderAssetTransfers, holderNativeTransfers, heroExchangeNativeTransfers] = await trace.time(
+    "hero.enrichment.parallel",
+    () => Promise.all([
+      withTimeout(
+      trace.time(
+        "hero.holderAssetTransfers",
+        () => fetchHeroHolderAssetTransfers(
+          topAvaxHolders,
+          cutoffMs,
+          price.price,
+          resolvedTimeframe,
+        ),
+        (items) => stageDetails([["holderAssetTransfers", items]]),
       ),
       Math.floor(HERO_HOLDER_TRANSFER_TIMEOUT_MS * 0.65),
       [],
-    ),
-    withTimeout(
-      fetchSnowtraceHolderNativeTransfers(
-        topAvaxHolders,
-        cutoffMs,
-        price.price,
-        { cacheKey: `hero-native:${resolvedTimeframe}`, limit: 4 },
+      ),
+      withTimeout(
+      trace.time(
+        "hero.holderNativeTransfers",
+        () => fetchSnowtraceHolderNativeTransfers(
+          topAvaxHolders,
+          cutoffMs,
+          price.price,
+          { cacheKey: `hero-native:${resolvedTimeframe}`, limit: 4 },
+        ),
+        (items) => stageDetails([["holderNativeTransfers", items]]),
       ),
       Math.floor(HERO_HOLDER_TRANSFER_TIMEOUT_MS * 0.65),
       [],
-    ),
-    withTimeout(
-      heroExchangeNativeTransfersPromise,
+      ),
+      withTimeout(
+      trace.time(
+        "hero.exchangeNativeTransfers",
+        () => heroExchangeNativeTransfersPromise,
+        (items) => stageDetails([["heroExchangeNativeTransfers", items]]),
+      ),
       HERO_HOLDER_TRANSFER_TIMEOUT_MS,
       [],
-    ),
-  ]);
-  verifiedSurfaceIdentified = buildLiveWhaleFeedCandidates(
-    dedupeTransfers([
-      ...feedIdentified,
-      ...holderNativeTransfers,
-      ...holderAssetTransfers,
-      ...heroExchangeNativeTransfers,
+      ),
     ]),
-    whaleRegistry,
-    { timeframe: resolvedTimeframe },
+    ([asset, native, exchangeNative]) => stageDetails([
+      ["holderAssetTransfers", asset],
+      ["holderNativeTransfers", native],
+      ["heroExchangeNativeTransfers", exchangeNative],
+    ]),
   );
-  verifiedSurfaceIdentifiedRolling = buildLiveWhaleFeedCandidates(
-    dedupeTransfers([
-      ...feedIdentifiedRolling,
-      ...holderNativeTransfers,
-      ...holderAssetTransfers,
-      ...heroExchangeNativeTransfers,
+  [verifiedSurfaceIdentified, verifiedSurfaceIdentifiedRolling] = await trace.time(
+    "feed.candidates.final",
+    async () => [
+      buildLiveWhaleFeedCandidates(
+        dedupeTransfers([
+          ...feedIdentified,
+          ...holderNativeTransfers,
+          ...holderAssetTransfers,
+          ...heroExchangeNativeTransfers,
+        ]),
+        whaleRegistry,
+        { timeframe: resolvedTimeframe },
+      ),
+      buildLiveWhaleFeedCandidates(
+        dedupeTransfers([
+          ...feedIdentifiedRolling,
+          ...holderNativeTransfers,
+          ...holderAssetTransfers,
+          ...heroExchangeNativeTransfers,
+        ]),
+        whaleRegistry,
+      ),
+    ],
+    ([current, rolling]) => stageDetails([
+      ["verifiedSurfaceIdentified", current],
+      ["verifiedSurfaceIdentifiedRolling", rolling],
     ]),
-    whaleRegistry,
   );
   const heroCompositionCandidates = dedupeTransfers([
     ...surfaceIdentified,
@@ -5494,10 +5738,14 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
     ...holderAssetTransfers,
     ...heroExchangeNativeTransfers,
   ]);
-  const verifiedHeroCompositionTransfers = heroCompositionCandidates
-    .map((tx) => attachWhaleMetadata(tx, whaleRegistry))
-    .filter(isVerifiedWhaleTransfer);
-  const whales = verifiedSurfaceIdentified
+  const verifiedHeroCompositionTransfers = await trace.time(
+    "hero.composition.qualify",
+    async () => heroCompositionCandidates
+      .map((tx) => attachWhaleMetadata(tx, whaleRegistry))
+      .filter(isVerifiedWhaleTransfer),
+    (items) => stageDetails([["verifiedHeroCompositionTransfers", items]]),
+  );
+  const whales = await trace.time("feed.classify.current", async () => verifiedSurfaceIdentified
     .map((tx) => ({
       ...tx,
       type: classifyWhaleTransfer(tx, verifiedSurfaceIdentified),
@@ -5509,8 +5757,8 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
       ...tx,
       score: scoreTransfer(tx, allTransfers),
     }))
-    .sort(compareFeedEvents);
-  const rollingWhales = verifiedSurfaceIdentifiedRolling
+    .sort(compareFeedEvents), (items) => stageDetails([["whales", items]]));
+  const rollingWhales = await trace.time("feed.classify.rolling", async () => verifiedSurfaceIdentifiedRolling
     .map((tx) => ({
       ...tx,
       type: classifyWhaleTransfer(tx, verifiedSurfaceIdentifiedRolling),
@@ -5522,38 +5770,56 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
       ...tx,
       score: scoreTransfer(tx, allTransfers),
     }))
-    .sort((a, b) => b.score - a.score || new Date(b.timestamp) - new Date(a.timestamp));
+    .sort((a, b) => b.score - a.score || new Date(b.timestamp) - new Date(a.timestamp)), (items) => stageDetails([["rollingWhales", items]]));
   const intelligenceWhales = rollingWhales.length ? rollingWhales : whales;
-  const spotlights = await buildSpotlights(intelligenceWhales, resolvedTimeframe, cutoffMs);
+  const spotlights = await trace.time(
+    "spotlights.build",
+    () => buildSpotlights(intelligenceWhales, resolvedTimeframe, cutoffMs),
+    (items) => stageDetails([["spotlights", items]]),
+  );
   const displayWhales = whales;
-  const nativeAvaxWhales = await withTimeout(
-    buildNativeAvaxWhales(
-      highValueActivityRolling,
-      price,
-      topAvaxHolders,
+  const nativeAvaxWhales = await trace.time(
+    "nativeWhales.build",
+    () => withTimeout(
+      buildNativeAvaxWhales(
+        highValueActivityRolling,
+        price,
+        topAvaxHolders,
+      ),
+      nativeWhaleCache.holders.length
+        ? NATIVE_WHALE_TIMEOUT_WARM_MS
+        : NATIVE_WHALE_TIMEOUT_COLD_MS,
+      nativeWhaleCache.holders,
     ),
-    nativeWhaleCache.holders.length
-      ? NATIVE_WHALE_TIMEOUT_WARM_MS
-      : NATIVE_WHALE_TIMEOUT_COLD_MS,
-    nativeWhaleCache.holders,
+    (items) => stageDetails([["nativeAvaxWhales", items]]),
   );
   const activityForSummary = displayWhales.length ? displayWhales : highValueActivity;
-  const accumulationSummary = buildAccumulationSummary(whales, resolvedTimeframe, cutoffMs);
+  const accumulationSummary = await trace.time(
+    "summary.accumulation",
+    async () => buildAccumulationSummary(whales, resolvedTimeframe, cutoffMs),
+  );
   const heroSummaryTransfers = dedupeTransfers([
     ...verifiedHeroCompositionTransfers,
     ...displayWhales,
   ]);
-  const heroMovementSummary = buildHeroMovementSummary(
-    heroSummaryTransfers,
-    resolvedTimeframe,
-    cutoffMs,
-    price,
+  const heroMovementSummary = await trace.time(
+    "summary.hero",
+    async () => buildHeroMovementSummary(
+      heroSummaryTransfers,
+      resolvedTimeframe,
+      cutoffMs,
+      price,
+    ),
+    (summary) => ({
+      usdValue: summary?.usdValue || 0,
+      assetCount: countSummaryAssets(summary),
+    }),
   );
   const movementSummary = heroMovementSummary.usdValue > 0
     ? heroMovementSummary
     : buildMovementSummary(activityForSummary, resolvedTimeframe, cutoffMs, price);
 
-  const payload = {
+  const payload = await trace.time("payload.assemble", async () => ({
     success: true,
     updatedAt: new Date().toISOString(),
     timeframe: resolvedTimeframe,
@@ -5572,9 +5838,12 @@ async function computeWhaleIntelligence(resolvedTimeframe) {
     topAvaxHolders,
     nativeAvaxWhales,
     marketPulse: buildPulse(activityForSummary, price, resolvedTimeframe),
-  };
+  }));
 
-  return setCachedPayload(resolvedTimeframe, payload);
+  return trace.time(
+    "cache.setPayload",
+    async () => setCachedPayload(resolvedTimeframe, payload),
+  );
 }
 
 function getScanConfig(timeframe, warmState = false) {

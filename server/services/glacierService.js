@@ -85,10 +85,23 @@ async function fetchJsonWithRetry(url, headers, retries = 2) {
   throw lastError;
 }
 
-async function fetchLatestTransactions({ pageSize = 100, pageLimit = 10, cutoffMs } = {}) {
+async function fetchLatestTransactions({
+  pageSize = 100,
+  pageLimit = 10,
+  cutoffMs,
+  includeMetadata = false,
+  maxElapsedMs = 0,
+} = {}) {
   const headers = buildHeaders();
   const transactions = [];
   let pageToken = "";
+  let pagesFetched = 0;
+  let oldestTimestampReached = Number.POSITIVE_INFINITY;
+  let reachedCutoff = false;
+  let exhausted = false;
+  let rateLimited = false;
+  let hitTimeBudget = false;
+  const startedAt = Date.now();
 
   for (let page = 0; page < pageLimit; page += 1) {
     const url = new URL(`${glacierBaseUrl}/chains/${chainId}/transactions`);
@@ -100,7 +113,8 @@ async function fetchLatestTransactions({ pageSize = 100, pageLimit = 10, cutoffM
 
     const result = await fetchJsonWithRetry(url, headers);
     if (result.rateLimited) {
-      return transactions;
+      rateLimited = true;
+      break;
     }
 
     const payload = result.payload;
@@ -108,20 +122,47 @@ async function fetchLatestTransactions({ pageSize = 100, pageLimit = 10, cutoffM
       ? payload.transactions
       : [];
     transactions.push(...pageTransactions);
+    pagesFetched = page + 1;
 
     const oldestTimestamp = pageTransactions.reduce(
       (oldest, item) => Math.min(oldest, getTimestampMs(item)),
       Number.POSITIVE_INFINITY,
     );
+    if (Number.isFinite(oldestTimestamp)) {
+      oldestTimestampReached = Math.min(oldestTimestampReached, oldestTimestamp);
+    }
 
     pageToken = payload.nextPageToken;
-    if (
-      !pageToken ||
-      pageTransactions.length < pageSize ||
-      (cutoffMs && oldestTimestamp < cutoffMs)
-    ) {
+    reachedCutoff = Boolean(cutoffMs && oldestTimestamp < cutoffMs);
+    exhausted = !pageToken || pageTransactions.length < pageSize;
+    if (exhausted || reachedCutoff) {
       break;
     }
+
+    hitTimeBudget = Boolean(maxElapsedMs && Date.now() - startedAt >= maxElapsedMs);
+    if (hitTimeBudget) {
+      break;
+    }
+  }
+
+  if (includeMetadata) {
+    return {
+      transactions,
+      metadata: buildDiscoveryMetadata({
+        transferCount: transactions.length,
+        pagesFetched,
+        pageSize,
+        pageLimit,
+        oldestTimestampReached,
+        cutoffMs,
+        reachedCutoff,
+        exhausted,
+        rateLimited,
+        hitTimeBudget,
+        stoppedByCandidateTarget: false,
+        hasNextPage: Boolean(pageToken),
+      }),
+    };
   }
 
   return transactions;
@@ -204,11 +245,21 @@ async function fetchTokenTransfers({
   candidateThresholdUsd = 0,
   targetCandidates = 0,
   minPages = 2,
+  includeMetadata = false,
+  maxElapsedMs = 0,
 } = {}) {
   const headers = buildHeaders();
   const transfers = [];
   let pageToken = "";
   let candidateCount = 0;
+  let pagesFetched = 0;
+  let oldestTimestampReached = Number.POSITIVE_INFINITY;
+  let reachedCutoff = false;
+  let exhausted = false;
+  let rateLimited = false;
+  let stoppedByCandidateTarget = false;
+  let hitTimeBudget = false;
+  const startedAt = Date.now();
 
   for (let page = 0; page < pageLimit; page += 1) {
     const url = new URL(
@@ -221,12 +272,14 @@ async function fetchTokenTransfers({
 
     const result = await fetchJsonWithRetry(url, headers);
     if (result.rateLimited) {
-      return transfers;
+      rateLimited = true;
+      break;
     }
 
     const payload = result.payload;
     const pageTransfers = Array.isArray(payload.transfers) ? payload.transfers : [];
     transfers.push(...pageTransfers);
+    pagesFetched = page + 1;
     candidateCount += pageTransfers.filter(
       (transfer) => getTransferUsdValue(transfer) >= candidateThresholdUsd,
     ).length;
@@ -234,19 +287,112 @@ async function fetchTokenTransfers({
       (oldest, item) => Math.min(oldest, getTimestampMs(item)),
       Number.POSITIVE_INFINITY,
     );
+    if (Number.isFinite(oldestTimestamp)) {
+      oldestTimestampReached = Math.min(oldestTimestampReached, oldestTimestamp);
+    }
 
     pageToken = payload.nextPageToken;
-    if (
-      !pageToken ||
-      pageTransfers.length < pageSize ||
-      (cutoffMs && oldestTimestamp < cutoffMs) ||
-      (targetCandidates > 0 && page + 1 >= minPages && candidateCount >= targetCandidates)
-    ) {
+    reachedCutoff = Boolean(cutoffMs && oldestTimestamp < cutoffMs);
+    exhausted = !pageToken || pageTransfers.length < pageSize;
+    stoppedByCandidateTarget =
+      targetCandidates > 0 && page + 1 >= minPages && candidateCount >= targetCandidates;
+    if (exhausted || reachedCutoff || stoppedByCandidateTarget) {
+      break;
+    }
+
+    hitTimeBudget = Boolean(maxElapsedMs && Date.now() - startedAt >= maxElapsedMs);
+    if (hitTimeBudget) {
       break;
     }
   }
 
+  if (includeMetadata) {
+    return {
+      transfers,
+      metadata: buildDiscoveryMetadata({
+        transferCount: transfers.length,
+        pagesFetched,
+        pageSize,
+        pageLimit,
+        oldestTimestampReached,
+        cutoffMs,
+        reachedCutoff,
+        exhausted,
+        rateLimited,
+        hitTimeBudget,
+        stoppedByCandidateTarget,
+        candidateCount,
+        targetCandidates,
+        hasNextPage: Boolean(pageToken),
+      }),
+    };
+  }
+
   return transfers;
+}
+
+function buildDiscoveryMetadata({
+  transferCount,
+  pagesFetched,
+  pageSize,
+  pageLimit,
+  oldestTimestampReached,
+  cutoffMs,
+  reachedCutoff,
+  exhausted,
+  rateLimited,
+  hitTimeBudget,
+  stoppedByCandidateTarget,
+  candidateCount = 0,
+  targetCandidates = 0,
+  hasNextPage = false,
+}) {
+  const oldestTimestampMs = Number.isFinite(oldestTimestampReached)
+    ? oldestTimestampReached
+    : null;
+  const hitSafetyLimit =
+    hasNextPage &&
+    pagesFetched >= pageLimit &&
+    !reachedCutoff &&
+    !exhausted &&
+    !rateLimited &&
+    !stoppedByCandidateTarget;
+  const hasCutoff = Number.isFinite(cutoffMs);
+  const complete = hasCutoff ? Boolean(reachedCutoff) : Boolean(exhausted);
+  const incompleteReason = complete
+    ? null
+    : rateLimited
+      ? "rate_limited"
+      : hitTimeBudget
+        ? "time_budget"
+        : stoppedByCandidateTarget
+          ? "candidate_target"
+          : hitSafetyLimit
+            ? "safety_limit"
+            : exhausted && hasCutoff
+              ? "exhausted_before_cutoff"
+              : "unknown";
+
+  return {
+    transferCount,
+    pagesFetched,
+    pageSize,
+    pageLimit,
+    oldestTimestampMs,
+    oldestTimestamp: oldestTimestampMs ? new Date(oldestTimestampMs).toISOString() : null,
+    cutoffMs: Number.isFinite(cutoffMs) ? cutoffMs : null,
+    cutoff: Number.isFinite(cutoffMs) ? new Date(cutoffMs).toISOString() : null,
+    reachedCutoff: Boolean(reachedCutoff),
+    exhausted: Boolean(exhausted),
+    rateLimited: Boolean(rateLimited),
+    hitTimeBudget: Boolean(hitTimeBudget),
+    stoppedByCandidateTarget: Boolean(stoppedByCandidateTarget),
+    hitSafetyLimit,
+    complete,
+    incompleteReason,
+    candidateCount,
+    targetCandidates,
+  };
 }
 
 function parseBalanceAmount(balance) {

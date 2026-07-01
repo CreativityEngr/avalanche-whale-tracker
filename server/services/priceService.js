@@ -2,6 +2,7 @@ const { dexscreenerBaseUrl, wavaxAddress } = require("../config/env");
 const { createTtlCache } = require("../utils/cache");
 
 const priceCache = createTtlCache(60000);
+const PRICE_PROVIDER_TIMEOUT_MS = 3500;
 let lastKnownPrice = null;
 
 function pickAvaxPair(pairs) {
@@ -22,6 +23,7 @@ async function getAvaxPriceUsd() {
   try {
     const tokenResponse = await fetch(
       `https://api.dexscreener.com/token-pairs/v1/avalanche/${wavaxAddress}`,
+      { signal: AbortSignal.timeout(PRICE_PROVIDER_TIMEOUT_MS) },
     );
 
     if (!tokenResponse.ok) {
@@ -36,6 +38,7 @@ async function getAvaxPriceUsd() {
     if (!Number.isFinite(price) || price <= 0) {
       const searchResponse = await fetch(
         `${dexscreenerBaseUrl}/search?q=WAVAX%20USDC`,
+        { signal: AbortSignal.timeout(PRICE_PROVIDER_TIMEOUT_MS) },
       );
 
       if (!searchResponse.ok) {
