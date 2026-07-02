@@ -31,6 +31,12 @@ const MIN_WHALE_REGISTRY_USD = 20000;
 const MIN_SPOTLIGHT_HOLDINGS_USD = 100000;
 const MIN_HOLDER_BALANCE_USD = 100000;
 const MIN_STABLECOIN_FEED_USD = 500000;
+const THIRTY_DAY_FEED_MIN_AGE_DAYS = 8;
+const FEED_DENSITY_CAPS = Object.freeze({
+  stablecoin: 2,
+  treasury: 2,
+  exchangeMovement: 2,
+});
 const TOP_HOLDER_LIMIT = 50;
 const NATIVE_WHALE_LIMIT = 10;
 const INFRASTRUCTURE_ENTITY_TYPES = new Set([
@@ -3372,6 +3378,7 @@ function buildLiveWhaleFeedCandidates(transfers, registry, options = {}) {
 function selectTimeframeFeedCandidates(candidates, timeframe = "24h", limit = FEED_STREAM_LIMIT, nowMs = Date.now()) {
   const normalizedTimeframe = resolveTimeframe(timeframe);
   const baseSorted = candidates.sort(compareFeedCandidateEvents);
+  const allowedWindowRank = getAllowedFeedWindowRank(normalizedTimeframe);
   if (normalizedTimeframe === "24h") {
     return selectRecentBalancedFeed(
       baseSorted.filter((event) => getTimeframeFeedWindowRank(event, normalizedTimeframe, nowMs) === 0),
@@ -3383,7 +3390,7 @@ function selectTimeframeFeedCandidates(candidates, timeframe = "24h", limit = FE
   }
 
   const timeframePool = baseSorted
-    .filter((event) => getTimeframeFeedWindowRank(event, normalizedTimeframe, nowMs) === 0);
+    .filter((event) => getTimeframeFeedWindowRank(event, normalizedTimeframe, nowMs) <= allowedWindowRank);
 
   return selectBalancedTimeframeFeed(dedupeTransfers(timeframePool), normalizedTimeframe, limit, nowMs)
     .map((event, index) =>
@@ -3405,7 +3412,7 @@ function selectRecentBalancedFeed(events = [], limit = FEED_STREAM_LIMIT) {
   addFeedSelections(selected, selectedKeys, recentSignals, Math.min(2, limit));
   addFeedSelections(selected, selectedKeys, [...events].sort(compareFeedCandidateEvents), limit);
 
-  return selected.slice(0, limit);
+  return applyFeedDensityCaps(selected, events, limit).slice(0, limit);
 }
 
 function selectBalancedTimeframeFeed(events = [], timeframe = "24h", limit = FEED_STREAM_LIMIT, nowMs = Date.now()) {
@@ -3420,6 +3427,10 @@ function selectBalancedTimeframeFeed(events = [], timeframe = "24h", limit = FEE
 
   const selected = [];
   const selectedKeys = new Set();
+  const primaryWindowEvents = events.filter(
+    (event) => getTimeframeFeedWindowRank(event, timeframe, nowMs) === 0,
+  );
+  const anchorPool = primaryWindowEvents.length ? primaryWindowEvents : events;
   const bucketed = buckets.map((bucket) => ({
     ...bucket,
     events: events
@@ -3427,14 +3438,14 @@ function selectBalancedTimeframeFeed(events = [], timeframe = "24h", limit = FEE
         const ageMs = nowMs - getEventTimestamp(event);
         return Number.isFinite(ageMs) && ageMs >= bucket.minMs && ageMs < bucket.maxMs;
       })
-      .sort(compareFeedPowerEvents),
+      .sort(compareFeedBucketEvents),
   }));
 
   addFeedSelections(
     selected,
     selectedKeys,
-    [...events].sort(compareFeedPowerEvents),
-    Math.min(2, limit),
+    [...anchorPool].sort(compareFeedPowerEvents),
+    Math.min(1, limit),
   );
 
   while (selected.length < limit) {
@@ -3460,7 +3471,74 @@ function selectBalancedTimeframeFeed(events = [], timeframe = "24h", limit = FEE
     addFeedSelections(selected, selectedKeys, [...events].sort(compareFeedPowerEvents), limit);
   }
 
-  return selected.slice(0, limit);
+  return applyFeedDensityCaps(selected, events, limit).slice(0, limit);
+}
+
+function applyFeedDensityCaps(selected = [], fallbackPool = [], limit = FEED_STREAM_LIMIT) {
+  const capped = [];
+  const skipped = [];
+  const seenKeys = new Set();
+  const groupCounts = new Map();
+  const targetMinimum = Math.min(MIN_FEED_ENTRIES, limit, selected.length || fallbackPool.length);
+
+  for (const event of selected) {
+    const key = getFeedEventKey(event);
+    if (seenKeys.has(key)) {
+      continue;
+    }
+
+    const group = getFeedDensityGroup(event);
+    const cap = group ? FEED_DENSITY_CAPS[group] : null;
+    const currentCount = group ? groupCounts.get(group) || 0 : 0;
+    if (group && Number.isFinite(cap) && currentCount >= cap) {
+      skipped.push(event);
+      continue;
+    }
+
+    capped.push(event);
+    seenKeys.add(key);
+    if (group) {
+      groupCounts.set(group, currentCount + 1);
+    }
+  }
+
+  const refill = (events, respectCaps = true) => {
+    for (const event of events) {
+      if (capped.length >= limit) {
+        break;
+      }
+
+      const key = getFeedEventKey(event);
+      if (seenKeys.has(key)) {
+        continue;
+      }
+
+      const group = getFeedDensityGroup(event);
+      const cap = group ? FEED_DENSITY_CAPS[group] : null;
+      const currentCount = group ? groupCounts.get(group) || 0 : 0;
+      if (respectCaps && group && Number.isFinite(cap) && currentCount >= cap) {
+        continue;
+      }
+
+      capped.push(event);
+      seenKeys.add(key);
+      if (group) {
+        groupCounts.set(group, currentCount + 1);
+      }
+    }
+  };
+
+  if (capped.length < targetMinimum) {
+    refill(skipped, false);
+  }
+
+  refill([...fallbackPool].sort(compareFeedCandidateEvents), true);
+
+  if (capped.length < targetMinimum) {
+    refill([...fallbackPool].sort(compareFeedCandidateEvents), false);
+  }
+
+  return capped;
 }
 
 function addFeedSelections(selected, selectedKeys, candidates, limit) {
@@ -3491,15 +3569,19 @@ function getFeedAgeBuckets(timeframe = "24h") {
   }
 
   if (timeframe === "30d") {
+    const thirtyDayMinMs = THIRTY_DAY_FEED_MIN_AGE_DAYS * dayMs;
     return [
-      { minMs: 5 * dayMs, maxMs: 7 * dayMs },
-      { minMs: 7 * dayMs, maxMs: 14 * dayMs },
+      { minMs: thirtyDayMinMs, maxMs: 14 * dayMs },
       { minMs: 14 * dayMs, maxMs: 21 * dayMs },
       { minMs: 21 * dayMs, maxMs: 30 * dayMs + 1 },
     ];
   }
 
   return [];
+}
+
+function getAllowedFeedWindowRank(timeframe = "24h") {
+  return timeframe === "30d" ? 1 : 0;
 }
 
 function compareFeedPowerEvents(a, b) {
@@ -3510,6 +3592,30 @@ function compareFeedPowerEvents(a, b) {
     (b.feedSignalScore || 0) - (a.feedSignalScore || 0) ||
     getEventTimestamp(b) - getEventTimestamp(a)
   );
+}
+
+function compareFeedBucketEvents(a, b) {
+  return (
+    getFeedIntentPriority(b) - getFeedIntentPriority(a) ||
+    getFeedAssetPriority(b) - getFeedAssetPriority(a) ||
+    getEventTimestamp(b) - getEventTimestamp(a) ||
+    (b.usdValue || 0) - (a.usdValue || 0) ||
+    (b.feedSignalScore || 0) - (a.feedSignalScore || 0)
+  );
+}
+
+function getFeedDensityGroup(event = {}) {
+  const type = String(event.type || event.label || event.feedIntent?.category || "").toLowerCase();
+  if (isStableAsset(event.asset) && type.includes("stablecoin")) {
+    return "stablecoin";
+  }
+  if (type.includes("treasury")) {
+    return "treasury";
+  }
+  if (type.includes("exchange movement")) {
+    return "exchangeMovement";
+  }
+  return null;
 }
 
 function getFeedIntentPriority(event = {}) {
@@ -3562,7 +3668,13 @@ function getTimeframeFeedWindowRank(event, timeframe = "24h", nowMs = Date.now()
   }
 
   if (timeframe === "30d") {
-    return ageMs >= 5 * dayMs && ageMs < 30 * dayMs ? 0 : 1;
+    if (ageMs >= THIRTY_DAY_FEED_MIN_AGE_DAYS * dayMs && ageMs < 30 * dayMs) {
+      return 0;
+    }
+    if (ageMs >= 5 * dayMs && ageMs < THIRTY_DAY_FEED_MIN_AGE_DAYS * dayMs) {
+      return 1;
+    }
+    return 2;
   }
 
   return ageMs < dayMs ? 0 : 1;
@@ -4471,7 +4583,9 @@ function getWhaleFeedFloor(timeframe) {
 
   if (timeframe === "30d") {
     const sevenDayWhales = timeframeCache.get("7d")?.payload?.whales || [];
-    return sevenDayWhales.filter((event) => getTimeframeFeedWindowRank(event, "30d") === 0);
+    return sevenDayWhales.filter(
+      (event) => getTimeframeFeedWindowRank(event, "30d") <= getAllowedFeedWindowRank("30d"),
+    );
   }
 
   return [];
