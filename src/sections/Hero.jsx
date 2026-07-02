@@ -110,7 +110,7 @@ export default function Hero({ data, loading, timeframe, onTimeframeChange, refr
                   <HeroCompositionSkeleton />
                 ) : hasMovement ? (
                   <>
-                    <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                    <div className="grid gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_auto] min-[1180px]:items-center">
                       <motion.p
                         animate={
                           volumeGlow
@@ -128,11 +128,11 @@ export default function Hero({ data, loading, timeframe, onTimeframeChange, refr
                               }
                         }
                         transition={{ duration: 0.8, ease: "easeOut" }}
-                        className={`min-w-0 shrink text-[clamp(3.25rem,15vw,5.1rem)] font-semibold leading-none tracking-normal ${primaryTone} sm:text-6xl lg:text-[clamp(4.1rem,5.2vw,5.15rem)]`}
+                        className={`min-w-0 max-w-full truncate text-[clamp(3.25rem,15vw,5.1rem)] font-semibold leading-none tracking-normal ${primaryTone} sm:text-6xl lg:text-[clamp(4rem,4.55vw,4.85rem)]`}
                       >
                         {primaryLine}
                       </motion.p>
-                      <div className="shrink-0 self-start xl:self-center">
+                      <div className="shrink-0 justify-self-start min-[1180px]:justify-self-end">
                         <TimeframeSwitcher
                           value={timeframe}
                           onChange={onTimeframeChange}

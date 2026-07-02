@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   formatAddress,
@@ -9,17 +10,24 @@ import {
 
 export default function LiveWhaleFeed({ data, loading, error }) {
   const whales = data?.whales || [];
-  const visibleWhales = whales.slice(0, 12);
+  const [activeFilter, setActiveFilter] = useState("all");
+  const filteredWhales = useMemo(
+    () => filterWhales(whales, activeFilter),
+    [whales, activeFilter],
+  );
+  const visibleWhales = filteredWhales.slice(0, 12);
 
   return (
-    <section id="feed" className="section-shell py-12 sm:py-16">
-      <div className="mb-6 flex items-center justify-between border-b border-white/10 pb-4 sm:mb-10 sm:block sm:border-0 sm:pb-0 sm:text-center">
+    <section id="feed" className="section-shell relative py-12 sm:py-16">
+      <div className="relative z-30 mb-6 flex items-center justify-between border-b border-white/10 pb-4 sm:mb-10 sm:block sm:border-0 sm:pb-0 sm:text-center">
         <h2 className="text-base font-semibold uppercase tracking-[0.34em] text-slatecopy-muted sm:text-3xl sm:tracking-[0.28em] lg:text-4xl">
           Live whale feed
         </h2>
-        <span className="rounded-full border border-avax-red/30 bg-avax-red/10 px-3 py-1 text-xs font-semibold text-white sm:hidden">
-          Live
-        </span>
+        <FeedFilter
+          value={activeFilter}
+          onChange={setActiveFilter}
+          className="sm:absolute sm:right-0 sm:top-1/2 sm:-translate-y-1/2"
+        />
       </div>
 
       {error ? (
@@ -28,10 +36,12 @@ export default function LiveWhaleFeed({ data, loading, error }) {
         </div>
       ) : null}
 
-      <div className="grid gap-3.5 sm:gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+      <div className="relative z-0 grid gap-3.5 sm:gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {loading || !whales.length
           ? Array.from({ length: 12 }, (_, item) => <WhaleSkeleton key={item} />)
-          : visibleWhales.map((transfer, index) => (
+          : !visibleWhales.length ? (
+              <FilterEmptyState />
+            ) : visibleWhales.map((transfer, index) => (
               <WhaleCard
                 key={`${transfer.hash}-${transfer.from}-${transfer.to}-${transfer.asset}-${transfer.amount}`}
                 transfer={transfer}
@@ -41,6 +51,157 @@ export default function LiveWhaleFeed({ data, loading, error }) {
       </div>
     </section>
   );
+}
+
+function FilterEmptyState() {
+  return (
+    <div className="glass-panel rounded-[1.35rem] p-5 text-sm text-slatecopy-muted md:col-span-2 xl:col-span-3 2xl:col-span-4">
+      No matching whale flow in this window.
+    </div>
+  );
+}
+
+const FEED_FILTERS = [
+  { value: "all", label: "All", tone: "bg-avax-red", text: "text-white" },
+  { value: "accumulation", label: "Accumulation", tone: "bg-emerald-300", text: "text-emerald-200" },
+  { value: "distribution", label: "Distribution", tone: "bg-avax-red", text: "text-avax-red" },
+  { value: "whale-transfer", label: "Whale Transfer", tone: "bg-cyan-300", text: "text-cyan-200" },
+  { value: "stablecoin", label: "Stablecoin", tone: "bg-sky-300", text: "text-sky-200" },
+  { value: "exchange", label: "Exchange", tone: "bg-slate-300", text: "text-slate-200" },
+  { value: "treasury", label: "Treasury", tone: "bg-amber-300", text: "text-amber-200" },
+];
+
+function FeedFilter({ value, onChange, className = "" }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const active = FEED_FILTERS.find((filter) => filter.value === value) || FEED_FILTERS[0];
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+
+    function handlePointerDown(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={menuRef} className={`relative z-50 inline-flex justify-end ${className}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="inline-flex h-9 items-center gap-2 rounded-full border border-avax-red/30 bg-avax-red/10 px-3 text-xs font-semibold text-white shadow-[0_0_28px_rgba(232,65,66,0.14)] backdrop-blur-2xl transition hover:border-avax-red/60 hover:bg-avax-red/15 hover:shadow-[0_0_34px_rgba(232,65,66,0.22)]"
+        aria-label="Filter live whale feed"
+        aria-expanded={open}
+      >
+        <span className="text-avax-red">
+          <FilterIcon />
+        </span>
+        <span className="hidden sm:inline">{active.label}</span>
+      </button>
+      {open ? (
+        <div className="absolute right-0 top-11 z-50 w-56 overflow-hidden rounded-2xl border border-avax-red/25 bg-[#090d18]/98 p-1.5 text-left shadow-[0_22px_70px_rgba(0,0,0,0.56),0_0_36px_rgba(232,65,66,0.14)] backdrop-blur-2xl">
+          {FEED_FILTERS.map((filter) => {
+            const selected = filter.value === value;
+
+            return (
+              <button
+                key={filter.value}
+                type="button"
+                onClick={() => {
+                  onChange(filter.value);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                  selected
+                    ? "bg-avax-red/16 text-white shadow-[inset_0_0_0_1px_rgba(232,65,66,0.18)]"
+                    : "text-slatecopy-muted hover:bg-white/[0.06] hover:text-white"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className={`h-2 w-2 rounded-full ${filter.tone} ${selected ? "shadow-[0_0_14px_rgba(232,65,66,0.7)]" : "opacity-75"}`} />
+                  <span className={selected ? filter.text : ""}>{filter.label}</span>
+                </span>
+                {selected ? <span className="h-1.5 w-1.5 rounded-full bg-avax-red shadow-[0_0_12px_rgba(232,65,66,0.8)]" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function FilterIcon() {
+  return (
+    <svg
+      className="h-4 w-4"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M4.5 6.5h15M7.5 12h9M10 17.5h4"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function filterWhales(whales, filter) {
+  if (filter === "all") {
+    return whales;
+  }
+
+  return whales.filter((transfer) => {
+    const type = String(transfer.type || "").toLowerCase();
+    const asset = String(transfer.asset || "").toUpperCase();
+
+    if (filter === "accumulation") {
+      return type.includes("accumulation");
+    }
+
+    if (filter === "distribution") {
+      return type.includes("distribution");
+    }
+
+    if (filter === "whale-transfer") {
+      return type.includes("whale transfer") || type.includes("smart wallet transfer");
+    }
+
+    if (filter === "stablecoin") {
+      return type.includes("stablecoin") || ["USDC", "USDC.E", "USDT"].includes(asset);
+    }
+
+    if (filter === "exchange") {
+      return type.includes("exchange");
+    }
+
+    if (filter === "treasury") {
+      return type.includes("treasury");
+    }
+
+    return true;
+  });
 }
 
 function WhaleCard({ transfer, index }) {
