@@ -2023,7 +2023,10 @@ function reconcileHolderRefresh(previousHolders = [], refreshedHolders = [], min
   }
 
   const rows = [...merged.values()];
-  return rows.length >= minimumRows || !previousHolders.length ? rows : previousHolders;
+  const cappedRows = rows.slice(0, minimumRows);
+  return rows.length >= minimumRows || !previousHolders.length
+    ? cappedRows
+    : previousHolders.slice(0, minimumRows);
 }
 
 function mergeHolderState(previous, next) {
