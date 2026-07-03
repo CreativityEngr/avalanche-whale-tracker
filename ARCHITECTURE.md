@@ -1,55 +1,67 @@
-# Avalanche Whale Tracker Architecture
+﻿# Avalanche Whale Tracker Architecture
 
-## Current Phase
+## V1 Runtime
 
-The app now runs as one Express process. In development, Express mounts Vite middleware so `npm start` and `node index.js` both serve the React app and the live API from `http://localhost:3000`. In production, `node index.js` serves the built `dist` folder and the same `/api/whales` endpoint.
+The app runs as one Express process. In development, Express mounts Vite middleware so `npm start` and `node index.js` serve the React app and API from `http://localhost:3000`. In production, the same entry point serves the built `dist` folder and API routes.
+
+## Production Intelligence Path
+
+V1 keeps the current production intelligence engine as the source of truth for the public dashboard:
+
+```text
+provider discovery
+-> normalization
+-> entity resolution
+-> trust filtering
+-> behavior classification
+-> ranking / weighting
+-> API response
+```
+
+The production dashboard intentionally does not read Hero or Feed data from the ledger yet. The ledger is present as future infrastructure and background proof-of-coverage tooling.
 
 ## Backend Modules
 
 ```text
 server/
   config/
-    env.js              Runtime settings and API configuration
-    walletLabels.js     Expandable exchange and smart-wallet mapping
+    env.js                 Runtime settings and provider keys
+    walletLabels.js        Verified entity and exchange registry
   routes/
-    whaleRoutes.js      Public whale intelligence endpoint
+    whaleRoutes.js         Public whale intelligence endpoint
   services/
-    glacierService.js   Avalanche Glacier/Data API transaction fetcher
-    covalentService.js  Optional fallback/enrichment placeholder
-    priceService.js     DexScreener AVAX price lookup with fallback
-    labelingService.js  Exchange, unknown wallet, and smart wallet labeling
-    whaleService.js     Normalization, detection, chart, pulse, spotlights
-  utils/
-    cache.js            Small TTL cache for API stability
+    addressLabelService.js Entity resolution and label normalization
+    glacierService.js      Avalanche Glacier/Data API fetcher
+    snowtraceBackfillService.js Historical ledger backfill prototype
+    priceService.js        AVAX market price lookup
+    ledgerService.js       SQLite ledger foundation
+    whaleService.js        Core production intelligence engine
+  scripts/
+    verifyEntityRegistry.js
+    syncLedgerCoverage.js
+    validateLedgerEndurance.js
 ```
 
 ## Frontend Modules
 
 ```text
 src/
-  components/           Shared layout and navigation
-  sections/             Premium homepage sections
-  styles/               Tailwind entry and global surface styles
-  utils/                Fetch hook and display formatters
+  components/              Navbar, logo, footer, timeframe switcher
+  sections/                Hero, feed, high movements, holders, native whales
+  pages/                   Dedicated Top Holders page
+  utils/                   Fetch hook and display formatters
+  styles/                  Tailwind entry and global UI treatment
 ```
 
-## Whale Detection
+## Classification Guardrails
 
-The backend pulls recent successful Avalanche C-Chain transactions from the Avalanche Data API, converts native transaction value from wei to AVAX, prices AVAX with DexScreener, and keeps transfers above the default `$100,000` whale threshold.
+- Accumulation and Distribution are AVAX/WAVAX-only.
+- Stablecoin transfers are not treated as bullish or bearish by default.
+- Contracts, LP pools, routers, bridges, token contracts, and protocol infrastructure are blocked from whale-feed intelligence.
+- Verified exchange/entity labels have priority over inferred or fallback labels.
+- Native Whales exclude exchanges, custodians, treasuries, protocols, and infrastructure.
+- High Value Activity is intentionally broader than Live Whale Feed and remains independent from the Hero timeframe selector.
 
-Classification rules:
+## Caching And Stability
 
-- `exchange -> private wallet`: Accumulation
-- `private wallet -> exchange`: Distribution
-- all other whale-sized flows: Internal Movement
-
-Wallet labeling starts with a modular exchange mapping for Binance, Coinbase, OKX, and Bybit. Unknown addresses that appear repeatedly inside the current whale window can be surfaced as Smart Wallets.
-
-## Performance
-
-The API uses short TTL caches:
-
-- Whale intelligence: 30 seconds
-- AVAX price: 60 seconds
-
-This avoids excessive Glacier and DexScreener calls while keeping the dashboard feeling live.
+The API uses short-lived production caches and stale-safe response handling so warm requests feel fast while degraded provider responses do not poison stable state. The ledger tools maintain separate SQLite state and do not replace production reads in V1.
