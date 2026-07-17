@@ -1,24 +1,14 @@
 require("dotenv").config({ quiet: true });
-const path = require("path");
 const express = require("express");
-const whaleRoutes = require("./server/routes/whaleRoutes");
+const path = require("path");
+const { createApplication } = require("./server/app");
+const { loadRuntimeConfig } = require("./server/config/runtimeConfig");
 
-const app = express();
-const port = process.env.PORT || 3000;
-const isProduction = process.env.NODE_ENV === "production";
+const config = loadRuntimeConfig();
+const app = createApplication({ mode: config.nodeEnv });
+const port = config.port;
+const isProduction = config.nodeEnv === "production";
 const distPath = path.join(__dirname, "dist");
-
-app.use(express.json());
-
-app.get("/health", (_req, res) => {
-  res.json({
-    status: "ok",
-    service: "avalanche-whale-tracker",
-    mode: isProduction ? "production" : "development",
-  });
-});
-
-app.use("/api/whales", whaleRoutes);
 
 async function start() {
   if (isProduction) {
@@ -36,9 +26,18 @@ async function start() {
     app.use(vite.middlewares);
   }
 
-  app.listen(port, () => {
+  const server = app.listen(port, () => {
     console.log(`Avalanche Whale Tracker running on http://localhost:${port}`);
   });
+
+  const shutdown = (signal) => {
+    server.close(() => {
+      console.log(`Avalanche Whale Tracker stopped (${signal})`);
+      process.exit(0);
+    });
+  };
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
 }
 
 start().catch((error) => {

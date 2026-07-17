@@ -10,6 +10,7 @@
     "ledger:sync": "node server/scripts/syncLedgerCoverage.js",
     "ledger:endurance": "node server/scripts/validateLedgerEndurance.js",
     "test:entities": "node server/scripts/verifyEntityRegistry.js",
+    "test:foundation": "node --test server/tests/foundation.test.js",
     "build": "vite build",
     "preview": "NODE_ENV=production node index.js"
   },
