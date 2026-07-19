@@ -11,7 +11,7 @@ class ProviderAdapterRegistry {
     if (this.adapters.has(name)) {
       throw new Error(`Provider adapter already registered: ${name}`);
     }
-    this.adapters.set(name, Object.freeze({ ...adapter, name }));
+    this.adapters.set(name, adapter);
     return this;
   }
 
@@ -25,6 +25,16 @@ class ProviderAdapterRegistry {
 
   list() {
     return [...this.adapters.values()];
+  }
+
+  health() {
+    return this.list().map((adapter) => ({
+      name: adapter.name,
+      capabilities: [...adapter.capabilities],
+      status: adapter.health?.status || "available",
+      lastSuccessAt: adapter.health?.lastSuccessAt || null,
+      lastFailureAt: adapter.health?.lastFailureAt || null,
+    }));
   }
 }
 

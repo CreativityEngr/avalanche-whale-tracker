@@ -1,0 +1,33 @@
+const { EventNormalizationService } = require("../application/services/eventNormalizationService");
+const { LedgerWriteService } = require("../application/services/ledgerWriteService");
+const { SnapshotPublicationService } = require("../application/services/snapshotPublicationService");
+const { loadRuntimeConfig } = require("../config/runtimeConfig");
+const { createPostgresPool } = require("../infrastructure/db/postgresPool");
+const { PostgresStorage } = require("../infrastructure/db/postgresStorage");
+const { PostgresJobRepository } = require("../infrastructure/db/repositories/postgresJobRepository");
+const { createProviderRegistry } = require("../infrastructure/providers/createProviderRegistry");
+
+function createFoundationRuntime(options = {}) {
+  const config = loadRuntimeConfig(options.env || process.env);
+  const pool = options.pool || createPostgresPool({ env: options.env });
+  const storage = new PostgresStorage(pool);
+  const providers = createProviderRegistry({
+    glacier: { apiKey: config.glacierApiKey },
+    snowtrace: { apiKey: config.snowtraceApiKey },
+    routescan: { apiKey: config.routeScanApiKey },
+    dexscreener: {},
+  });
+  const normalizer = new EventNormalizationService();
+  return {
+    config,
+    pool,
+    storage,
+    providers,
+    jobs: new PostgresJobRepository(pool),
+    ledger: new LedgerWriteService({ storage, normalizer }),
+    snapshots: new SnapshotPublicationService({ storage }),
+    async close() { await pool.end(); },
+  };
+}
+
+module.exports = { createFoundationRuntime };

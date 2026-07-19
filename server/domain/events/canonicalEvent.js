@@ -43,6 +43,10 @@ function createCanonicalEvent(input) {
   if (Number.isNaN(occurredAt.getTime())) {
     throw new TypeError("occurredAt must be a valid timestamp");
   }
+  const blockNumber = Number(input.blockNumber);
+  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) {
+    throw new TypeError("blockNumber must be a non-negative safe integer");
+  }
 
   const txHash = normalizeHex(input.txHash, "txHash");
   const logIndex = assetType === "native" ? null : Number(input.logIndex);
@@ -55,7 +59,7 @@ function createCanonicalEvent(input) {
     chainId,
     txHash,
     logIndex,
-    blockNumber: Number(input.blockNumber),
+    blockNumber,
     occurredAt: occurredAt.toISOString(),
     fromAddress: normalizeAddress(input.fromAddress, "fromAddress"),
     toAddress: normalizeAddress(input.toAddress, "toAddress"),

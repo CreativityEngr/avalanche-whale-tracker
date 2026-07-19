@@ -14,6 +14,7 @@ function loadRuntimeConfig(env = process.env) {
     databasePoolMax: parsePositiveInteger(env.DATABASE_POOL_MAX, 10, "DATABASE_POOL_MAX"),
     glacierApiKey: env.GLACIER_API_KEY || null,
     snowtraceApiKey: env.SNOWTRACE_API_KEY || null,
+    routeScanApiKey: env.ROUTESCAN_API_KEY || null,
     whaleThresholdUsd: parsePositiveInteger(env.WHALE_THRESHOLD_USD, 50000, "WHALE_THRESHOLD_USD"),
   });
 }
