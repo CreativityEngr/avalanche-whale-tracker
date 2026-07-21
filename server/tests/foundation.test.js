@@ -195,8 +195,8 @@ test("snapshot framework rejects unpersisted sources and publishes eligible gene
   assert.equal(published.length, 1);
 });
 
-test("all four worker roles start from the same durable runner contract", async () => {
-  assert.deepEqual(Object.keys(WORKER_ROLES), ["ingestion", "enrichment", "balances", "snapshots"]);
+test("all worker roles start from the same durable runner contract", async () => {
+  assert.deepEqual(Object.keys(WORKER_ROLES), ["ingestion", "enrichment", "balances", "classification", "validation", "snapshots"]);
   const events = [];
   const jobs = {
     recoverExpired: async () => 0,

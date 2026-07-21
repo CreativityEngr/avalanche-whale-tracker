@@ -19,7 +19,12 @@ class LedgerWriteService {
       checksums: normalized.checksums,
       checkpoint,
     });
-    return { ...write, rejected: normalized.rejected, normalized: normalized.events.length };
+    return {
+      ...write,
+      rejected: normalized.rejected,
+      normalized: normalized.events.length,
+      eventIds: normalized.events.map((event) => event.eventId),
+    };
   }
 }
 

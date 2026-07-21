@@ -95,18 +95,22 @@ class PostgresLedgerRepository {
            ON CONFLICT (event_id, context_id, classification) DO NOTHING`,
           [record.eventId, record.contextId, record.classification, record.behavior,
             record.surfacePolicy, record.confidenceScore, record.verificationStatus,
-            record.sourceAuthority, record.intelligenceLevel, record.reasoning || [],
-            record.validationStatus, record.rejectionReasons || [],
-            record.classifierVersion || "v1", record.tags || [], record.evidence || {},
+            record.sourceAuthority, record.intelligenceLevel, toJson(record.reasoning, []),
+            record.validationStatus, toJson(record.rejectionReasons, []),
+            record.classifierVersion || "v1", toJson(record.tags, []), toJson(record.evidence, {}),
             record.flowQuality || "unrated", record.heroEligible === true,
             record.heroWeight || 0, record.feedEligible === true, record.feedScore || 0,
-            record.activityEligible === true, record.rejectionCodes || []],
+            record.activityEligible === true, toJson(record.rejectionCodes, [])],
         );
         inserted += result.rowCount;
       }
       return { inserted, deduplicated: records.length - inserted };
     });
   }
+}
+
+function toJson(value, fallback) {
+  return JSON.stringify(value ?? fallback);
 }
 
 module.exports = { PostgresLedgerRepository };

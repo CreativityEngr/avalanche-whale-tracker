@@ -12,6 +12,11 @@ function loadRuntimeConfig(env = process.env) {
     port: parsePositiveInteger(env.PORT, 3000, "PORT"),
     databaseUrl: env.DATABASE_URL || null,
     databasePoolMax: parsePositiveInteger(env.DATABASE_POOL_MAX, 10, "DATABASE_POOL_MAX"),
+    databaseConnectionTimeoutMs: parsePositiveInteger(
+      env.DATABASE_CONNECTION_TIMEOUT_MS,
+      20000,
+      "DATABASE_CONNECTION_TIMEOUT_MS",
+    ),
     glacierApiKey: env.GLACIER_API_KEY || null,
     snowtraceApiKey: env.SNOWTRACE_API_KEY || null,
     routeScanApiKey: env.ROUTESCAN_API_KEY || null,

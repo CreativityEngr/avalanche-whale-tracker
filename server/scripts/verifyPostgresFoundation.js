@@ -1,3 +1,5 @@
+require("../config/env");
+
 const { createFoundationRuntime } = require("../bootstrap/foundationRuntime");
 const { createCanonicalEvent } = require("../domain/events/canonicalEvent");
 const { runMigrations } = require("../infrastructure/db/migrationRunner");

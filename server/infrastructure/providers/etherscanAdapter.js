@@ -32,6 +32,11 @@ class EtherscanCompatibleAdapter {
       page: options.page || 1, offset: options.pageSize || 1000, sort: options.sort || "desc",
       apikey: this.apiKey,
     }).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+    if (action === "tokentx" && options.tokenAddress) {
+      const tokenAddress = normalizeAddress(options.tokenAddress);
+      if (!tokenAddress) throw new TypeError(`${this.name} requires a valid token address`);
+      url.searchParams.set("contractaddress", tokenAddress);
+    }
     if (this.includeChainId) url.searchParams.set("chainid", this.chainId);
     const payload = await this.request(url);
     const rows = Array.isArray(payload.result) ? payload.result : [];

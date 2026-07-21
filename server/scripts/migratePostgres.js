@@ -1,3 +1,5 @@
+require("../config/env");
+
 const { createPostgresPool } = require("../infrastructure/db/postgresPool");
 const { runMigrations } = require("../infrastructure/db/migrationRunner");
 

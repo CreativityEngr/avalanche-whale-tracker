@@ -11,7 +11,8 @@ function createPostgresPool(options = {}) {
   const pool = new Pool({
     connectionString,
     max: options.max || config.databasePoolMax,
-    connectionTimeoutMillis: options.connectionTimeoutMillis || 5000,
+    connectionTimeoutMillis:
+      options.connectionTimeoutMillis ?? config.databaseConnectionTimeoutMs,
     idleTimeoutMillis: options.idleTimeoutMillis || 30000,
     allowExitOnIdle: options.allowExitOnIdle ?? true,
     ssl: options.ssl ?? (config.nodeEnv === "production" ? { rejectUnauthorized: false } : undefined),
@@ -19,6 +20,14 @@ function createPostgresPool(options = {}) {
 
   pool.on("error", (error) => {
     console.error("PostgreSQL idle client error", error);
+  });
+  pool.on("connect", (client) => {
+    // Managed PostgreSQL can retire pooled sockets without warning. Keep a
+    // client-level boundary so a transient disconnect is handled by the job
+    // retry path instead of becoming an unhandled EventEmitter error.
+    client.on("error", (error) => {
+      console.error("PostgreSQL client error", error);
+    });
   });
   return pool;
 }

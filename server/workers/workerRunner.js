@@ -45,6 +45,8 @@ const WORKER_ROLES = Object.freeze({
   ingestion: ["ingest.transactions", "ingest.tokens"],
   enrichment: ["enrich.identity", "enrich.contract"],
   balances: ["balance.refresh"],
+  classification: ["intelligence.classify"],
+  validation: ["intelligence.validate"],
   snapshots: ["snapshot.generate"],
 });
 

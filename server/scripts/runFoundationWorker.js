@@ -1,4 +1,7 @@
+require("../config/env");
+
 const { createFoundationRuntime } = require("../bootstrap/foundationRuntime");
+const { createWorkerHandlers } = require("../workers/createWorkerHandlers");
 const { WORKER_ROLES, WorkerRunner } = require("../workers/workerRunner");
 
 async function main() {
@@ -9,7 +12,8 @@ async function main() {
   const shutdown = () => controller.abort();
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
-  const handlers = Object.fromEntries(WORKER_ROLES[role].map((type) => [type, async () => {}]));
+  const allHandlers = createWorkerHandlers(runtime, role);
+  const handlers = Object.fromEntries(WORKER_ROLES[role].map((type) => [type, allHandlers[type]]));
   const worker = new WorkerRunner({ role, jobTypes: WORKER_ROLES[role], jobs: runtime.jobs, handlers });
   console.log(`${role} worker started`);
   try {

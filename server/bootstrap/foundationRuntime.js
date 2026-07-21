@@ -1,6 +1,7 @@
 const { EventNormalizationService } = require("../application/services/eventNormalizationService");
 const { LedgerWriteService } = require("../application/services/ledgerWriteService");
 const { SnapshotPublicationService } = require("../application/services/snapshotPublicationService");
+const { WorkerMaturityService } = require("../application/services/workerMaturityService");
 const { loadRuntimeConfig } = require("../config/runtimeConfig");
 const { createPostgresPool } = require("../infrastructure/db/postgresPool");
 const { PostgresStorage } = require("../infrastructure/db/postgresStorage");
@@ -18,14 +19,19 @@ function createFoundationRuntime(options = {}) {
     dexscreener: {},
   });
   const normalizer = new EventNormalizationService();
+  const jobs = new PostgresJobRepository(pool);
+  const ledger = new LedgerWriteService({ storage, normalizer });
+  const snapshots = new SnapshotPublicationService({ storage });
+  const maturity = new WorkerMaturityService({ pool, providers, ledger, snapshots, config });
   return {
     config,
     pool,
     storage,
     providers,
-    jobs: new PostgresJobRepository(pool),
-    ledger: new LedgerWriteService({ storage, normalizer }),
-    snapshots: new SnapshotPublicationService({ storage }),
+    jobs,
+    ledger,
+    snapshots,
+    maturity,
     async close() { await pool.end(); },
   };
 }
