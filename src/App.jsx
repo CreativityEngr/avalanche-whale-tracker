@@ -52,7 +52,7 @@ export default function App() {
   }
 
   return (
-    <main className="min-h-screen overflow-hidden bg-ink-950 text-slatecopy-primary">
+    <main className="app-premium-shell min-h-screen overflow-hidden text-slatecopy-primary">
       <Navbar data={whaleIntel.data} onNavigate={navigate} />
       {isHoldersPage ? (
         <TopHoldersPage data={whaleIntel.data} loading={holdersLoading} />
