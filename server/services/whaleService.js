@@ -1184,7 +1184,7 @@ function buildMovementSummary(whales, timeframe, cutoffMs, price) {
     .filter(Number.isFinite)
     .sort((a, b) => a - b)[0];
   const assets = qualified.reduce((index, whale) => {
-    const asset = whale.asset || "AVAX";
+    const asset = normalizeHeroCompositionAsset(whale.asset || "AVAX");
     index[asset] = (index[asset] || 0) + whale.usdValue;
     return index;
   }, {});
@@ -1362,8 +1362,9 @@ function getHeroFlowQualityWeight(transfer, allTransfers, pairCounts) {
   const toRole = getBehaviorRole(transfer, "to", toLabel);
   const type = transfer.type || classifyWhaleTransfer(transfer, allTransfers);
   const pairCount = pairCounts.get(getTransferPairKey(transfer)) || 1;
-  const avaxAsset = isAvaxAsset(transfer.asset);
-  const stableAsset = ["USDC", "USDT", "USDC.e", "DAI.e"].includes(transfer.asset);
+  const normalizedAsset = normalizeHeroCompositionAsset(transfer.asset);
+  const avaxAsset = normalizedAsset === "AVAX";
+  const stableAsset = normalizedAsset === "USDC" || normalizedAsset === "USDT";
   const sameEntity =
     fromLabel.label &&
     toLabel.label &&
@@ -1421,15 +1422,20 @@ function getHeroFlowQualityWeight(transfer, allTransfers, pairCounts) {
 }
 
 function isHeroCompositionAsset(asset = "") {
-  return ["AVAX", "WAVAX", "USDT", "USDC"].includes(asset);
+  return ["AVAX", "USDT", "USDC"].includes(normalizeHeroCompositionAsset(asset));
 }
 
 function normalizeHeroCompositionAsset(asset = "") {
-  if (asset === "WAVAX") {
+  const normalized = String(asset || "").trim().toUpperCase();
+  if (normalized === "WAVAX") {
     return "AVAX";
   }
 
-  return asset;
+  if (normalized === "USDC.E" || normalized === "USDCE") {
+    return "USDC";
+  }
+
+  return normalized;
 }
 
 function hydrateActivityTransfers(transfers, options = {}) {
@@ -3830,7 +3836,7 @@ function isHighConvictionLiveFeedType(transfer = {}) {
 
   function isLimitedStablecoinFeedCandidate(transfer, allTransfers = [], pairCounts = null) {
     if (
-      !["USDT", "USDC"].includes(transfer.asset) ||
+      !["USDT", "USDC"].includes(normalizeHeroCompositionAsset(transfer.asset)) ||
       transfer.usdValue < MIN_STABLECOIN_FEED_USD ||
       !transfer.hash ||
       !transfer.from ||
@@ -4265,7 +4271,7 @@ async function fetchHeroHolderAssetTransfers(holders, cutoffMs, avaxPriceUsd, ti
   }
 
   const trackedAssets = TOKEN_ASSETS.filter((asset) =>
-    ["USDC", "USDT", "WAVAX"].includes(asset.symbol),
+    ["USDC", "USDC.e", "USDT", "WAVAX"].includes(asset.symbol),
   );
   const transfers = [];
 
