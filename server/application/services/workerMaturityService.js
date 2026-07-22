@@ -9,6 +9,8 @@ const {
 const AVAX_ASSETS = new Set(["AVAX", "WAVAX"]);
 const STABLE_ASSETS = new Set(["USDT", "USDC", "USDC.E"]);
 const TIMEFRAMES = Object.freeze({ "24h": 24, "7d": 24 * 7, "30d": 24 * 30 });
+const HERO_SOURCE_ASSETS = Object.freeze(["AVAX", "WAVAX", "USDT", "USDC", "USDC.E"]);
+const HERO_BUCKETS = Object.freeze(["AVAX", "USDT", "USDC"]);
 const INFRA_TYPES = new Set(["bridge", "lp", "protocol", "router", "token", "contract"]);
 
 function classifyEvent(event) {
@@ -455,7 +457,7 @@ class WorkerMaturityService {
   async generateSnapshots({ timeframes = Object.keys(TIMEFRAMES), surfaces = ["hero", "feed", "activity", "holders", "native-whales"] } = {}) {
     const published = [];
     for (const timeframe of timeframes) {
-      const cutoff = new Date(Date.now() - TIMEFRAMES[timeframe] * 3600000);
+      const cutoff = timeframeCutoff(timeframe);
       const coverage = await this.coverageScore(timeframe);
       const rows = await this.pool.query(
         `SELECT e.*,i.*,c.context
@@ -532,29 +534,7 @@ function buildGeneration(surface, timeframe, rows, completenessScore, sourceStat
   const asOf = new Date().toISOString();
   const base = { surface, timeframe, asOf, completenessScore, coverageStatus: coverageStatus(completenessScore), sourceStates, eventCount: rows.length, shadow: true };
   if (surface === "hero") {
-    const eligible = rows.filter((row) => row.hero_eligible);
-    const assets = new Map();
-    for (const row of eligible) {
-      const symbol = ["AVAX", "WAVAX"].includes(row.asset_symbol) ? "AVAX" : row.asset_symbol === "USDC.E" ? "USDC" : row.asset_symbol;
-      const raw = Number(row.usd_value || 0);
-      const weighted = raw * Number(row.hero_weight || 0);
-      const item = assets.get(symbol) || { symbol, rawUsdValue: 0, weightedUsdValue: 0, eventCount: 0 };
-      item.rawUsdValue += raw;
-      item.weightedUsdValue += weighted;
-      item.eventCount += 1;
-      assets.set(symbol, item);
-    }
-    const weightedTotalUsd = [...assets.values()].reduce((sum, item) => sum + item.weightedUsdValue, 0);
-    return {
-      ...base,
-      totalUsd: weightedTotalUsd,
-      rawTotalUsd: [...assets.values()].reduce((sum, item) => sum + item.rawUsdValue, 0),
-      weightedTotalUsd,
-      assets: [...assets.values()].map((item) => ({
-        ...item, usdValue: item.weightedUsdValue,
-        dominancePercent: weightedTotalUsd ? (item.weightedUsdValue / weightedTotalUsd) * 100 : 0,
-      })),
-    };
+    return buildHeroGeneration(timeframe, rows, completenessScore, sourceStates, asOf, base);
   }
   const eligible = rows.filter((row) => surface === "feed" ? row.feed_eligible : row.activity_eligible).slice(0, surface === "feed" ? 50 : 100);
   return {
@@ -570,6 +550,164 @@ function buildGeneration(surface, timeframe, rows, completenessScore, sourceStat
       },
     })),
   };
+}
+
+function buildHeroGeneration(timeframe, rows, completenessScore, sourceStates, asOf, base) {
+  const eligible = rows.filter((row) => row.hero_eligible);
+  const assets = emptyHeroBuckets();
+  const sourceAssets = emptyAssetDetails();
+  const classifications = new Map();
+  let rawTotalUsd = 0;
+  let weightedTotalUsd = 0;
+
+  for (const row of eligible) {
+    const sourceSymbol = normalizeAssetSymbol(row.asset_symbol);
+    const bucket = normalizeHeroBucket(sourceSymbol);
+    if (!bucket) continue;
+
+    const raw = safeNumber(row.usd_value);
+    const weighted = raw * safeNumber(row.hero_weight);
+    rawTotalUsd += raw;
+    weightedTotalUsd += weighted;
+
+    addHeroMetric(assets.get(bucket), raw, weighted);
+    addHeroMetric(sourceAssets[sourceSymbol], raw, weighted);
+
+    const classification = row.classification || "Unclassified";
+    const item = classifications.get(classification) || {
+      classification,
+      rawUsdValue: 0,
+      weightedUsdValue: 0,
+      eventCount: 0,
+    };
+    addHeroMetric(item, raw, weighted);
+    classifications.set(classification, item);
+  }
+
+  const normalizedAssets = HERO_BUCKETS.map((symbol) => {
+    const item = assets.get(symbol);
+    return {
+      symbol,
+      rawUsdValue: roundUsd(item.rawUsdValue),
+      weightedUsdValue: roundUsd(item.weightedUsdValue),
+      usdValue: roundUsd(item.weightedUsdValue),
+      dominancePercent: weightedTotalUsd ? (item.weightedUsdValue / weightedTotalUsd) * 100 : 0,
+      eventCount: item.eventCount,
+    };
+  });
+  const acceptedWindow = eventWindow(rows);
+  const heroWindow = eventWindow(eligible);
+  const timeframeMetadata = {
+    timeframe,
+    hours: TIMEFRAMES[timeframe] || TIMEFRAMES["24h"],
+    expectedCutoff: timeframeCutoff(timeframe, Date.parse(asOf)).toISOString(),
+    generatedAt: asOf,
+  };
+  const classificationBreakdown = [...classifications.values()]
+    .sort((a, b) => b.weightedUsdValue - a.weightedUsdValue)
+    .map((item) => ({
+      ...item,
+      rawUsdValue: roundUsd(item.rawUsdValue),
+      weightedUsdValue: roundUsd(item.weightedUsdValue),
+    }));
+  const sourceAssetDetails = HERO_SOURCE_ASSETS.map((symbol) => ({
+    ...sourceAssets[symbol],
+    rawUsdValue: roundUsd(sourceAssets[symbol].rawUsdValue),
+    weightedUsdValue: roundUsd(sourceAssets[symbol].weightedUsdValue),
+  }));
+
+  return {
+    ...base,
+    totalUsd: roundUsd(weightedTotalUsd),
+    rawTotalUsd: roundUsd(rawTotalUsd),
+    weightedTotalUsd: roundUsd(weightedTotalUsd),
+    eventCount: eligible.length,
+    assets: normalizedAssets,
+    metadata: {
+      snapshotKind: "ledger_hero_shadow",
+      timeframeMetadata,
+      coverage: {
+        status: coverageStatus(completenessScore),
+        completenessScore,
+      },
+      acceptedEventCount: rows.length,
+      heroEligibleEventCount: eligible.length,
+      rejectedHeroEventCount: Math.max(0, rows.length - eligible.length),
+      acceptedWindow,
+      heroWindow,
+      sourceAssetDetails,
+      classificationBreakdown,
+    },
+    diagnostics: {
+      kind: "ledger-hero-shadow",
+      timeframe,
+      acceptedEventCount: rows.length,
+      heroEligibleEventCount: eligible.length,
+      rejectedHeroEventCount: Math.max(0, rows.length - eligible.length),
+      sourceAssetDetails,
+      classificationBreakdown,
+      coverageStatus: coverageStatus(completenessScore),
+      completenessScore,
+      sourceStateCount: sourceStates.length,
+    },
+  };
+}
+
+function emptyHeroBuckets() {
+  return new Map(HERO_BUCKETS.map((symbol) => [
+    symbol,
+    { symbol, rawUsdValue: 0, weightedUsdValue: 0, eventCount: 0 },
+  ]));
+}
+
+function emptyAssetDetails() {
+  return Object.fromEntries(HERO_SOURCE_ASSETS.map((symbol) => [
+    symbol,
+    { symbol, rawUsdValue: 0, weightedUsdValue: 0, eventCount: 0 },
+  ]));
+}
+
+function addHeroMetric(item, rawUsdValue, weightedUsdValue) {
+  item.rawUsdValue += rawUsdValue;
+  item.weightedUsdValue += weightedUsdValue;
+  item.eventCount += 1;
+}
+
+function eventWindow(rows) {
+  let oldest = null;
+  let newest = null;
+  for (const row of rows) {
+    const occurredAt = row.occurred_at ? new Date(row.occurred_at).toISOString() : null;
+    if (!occurredAt) continue;
+    if (!oldest || occurredAt < oldest) oldest = occurredAt;
+    if (!newest || occurredAt > newest) newest = occurredAt;
+  }
+  return { oldestEventAt: oldest, newestEventAt: newest };
+}
+
+function normalizeAssetSymbol(symbol) {
+  return String(symbol || "").trim().toUpperCase();
+}
+
+function normalizeHeroBucket(symbol) {
+  const value = normalizeAssetSymbol(symbol);
+  if (value === "AVAX" || value === "WAVAX") return "AVAX";
+  if (value === "USDC" || value === "USDC.E") return "USDC";
+  if (value === "USDT") return "USDT";
+  return null;
+}
+
+function timeframeCutoff(timeframe, now = Date.now()) {
+  return new Date(now - (TIMEFRAMES[timeframe] || TIMEFRAMES["24h"]) * 3600000);
+}
+
+function safeNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function roundUsd(value) {
+  return Math.round(safeNumber(value) * 100) / 100;
 }
 
 function coverageStatus(score) {

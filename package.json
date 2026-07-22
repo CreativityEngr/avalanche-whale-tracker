@@ -9,6 +9,7 @@
     "dev": "node index.js",
     "ledger:sync": "node server/scripts/syncLedgerCoverage.js",
     "ledger:endurance": "node server/scripts/validateLedgerEndurance.js",
+    "hero:shadow": "node server/scripts/reportHeroShadowComparison.js",
     "test:entities": "node server/scripts/verifyEntityRegistry.js",
     "test:foundation": "node --test server/tests/foundation.test.js server/tests/workerMaturity.test.js server/tests/postgresFoundation.integration.test.js",
     "db:migrate": "node server/scripts/migratePostgres.js",
