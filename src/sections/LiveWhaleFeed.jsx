@@ -19,7 +19,7 @@ export default function LiveWhaleFeed({ data, loading, error }) {
 
   return (
     <section id="feed" className="section-shell relative py-12 sm:py-16">
-      <div className="relative z-30 mb-6 flex items-center justify-between border-b border-white/10 pb-4 sm:mb-10 sm:block sm:border-0 sm:pb-0 sm:text-center">
+      <div className="relative z-[70] mb-6 flex items-center justify-between border-b border-white/10 pb-4 sm:mb-10 sm:block sm:border-0 sm:pb-0 sm:text-center">
         <h2 className="text-base font-semibold uppercase tracking-[0.34em] text-slatecopy-muted sm:text-3xl sm:tracking-[0.28em] lg:text-4xl">
           Live whale feed
         </h2>
@@ -40,7 +40,7 @@ export default function LiveWhaleFeed({ data, loading, error }) {
         {loading || !whales.length
           ? Array.from({ length: 12 }, (_, item) => <WhaleSkeleton key={item} />)
           : !visibleWhales.length ? (
-              <FilterEmptyState />
+              Array.from({ length: 4 }, (_, item) => <WhaleSkeleton key={`filtered-${item}`} />)
             ) : visibleWhales.map((transfer, index) => (
               <WhaleCard
                 key={`${transfer.hash}-${transfer.from}-${transfer.to}-${transfer.asset}-${transfer.amount}`}
@@ -50,14 +50,6 @@ export default function LiveWhaleFeed({ data, loading, error }) {
             ))}
       </div>
     </section>
-  );
-}
-
-function FilterEmptyState() {
-  return (
-    <div className="glass-panel rounded-[1.35rem] p-5 text-sm text-slatecopy-muted md:col-span-2 xl:col-span-3 2xl:col-span-4">
-      No matching whale flow in this window.
-    </div>
   );
 }
 
@@ -103,7 +95,7 @@ function FeedFilter({ value, onChange, className = "" }) {
   }, [open]);
 
   return (
-    <div ref={menuRef} className={`relative z-50 inline-flex justify-end ${className}`}>
+    <div ref={menuRef} className={`relative z-[90] inline-flex justify-end ${className}`}>
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
@@ -117,7 +109,7 @@ function FeedFilter({ value, onChange, className = "" }) {
         <span className="hidden sm:inline">{active.label}</span>
       </button>
       {open ? (
-        <div className="absolute right-0 top-11 z-50 w-56 overflow-hidden rounded-2xl border border-avax-red/25 bg-[#090d18]/98 p-1.5 text-left shadow-[0_22px_70px_rgba(0,0,0,0.56),0_0_36px_rgba(232,65,66,0.14)] backdrop-blur-2xl">
+        <div className="absolute right-0 top-11 z-[100] w-56 overflow-hidden rounded-2xl border border-avax-red/30 bg-[#090d18]/98 p-1.5 text-left shadow-[0_22px_70px_rgba(0,0,0,0.62),0_0_40px_rgba(232,65,66,0.18)] backdrop-blur-2xl">
           {FEED_FILTERS.map((filter) => {
             const selected = filter.value === value;
 

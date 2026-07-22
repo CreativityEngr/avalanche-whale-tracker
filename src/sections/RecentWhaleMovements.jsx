@@ -8,8 +8,8 @@ export default function RecentWhaleMovements({ data, loading }) {
   const movements = data?.highValueActivity || data?.whales || [];
 
   return (
-    <section id="recent-high-movements" className="section-shell scroll-mt-28 py-16">
-      <div className="mb-14 text-center">
+    <section id="recent-high-movements" className="section-shell scroll-mt-28 py-14 sm:py-16">
+      <div className="mb-10 text-center sm:mb-12">
         <h2 className="mx-auto max-w-5xl text-3xl font-semibold uppercase leading-tight tracking-[0.18em] text-slatecopy-muted sm:text-4xl sm:tracking-[0.24em]">
           Other Recent High Movements
         </h2>
@@ -238,3 +238,4 @@ function MovementSkeleton() {
     </div>
   );
 }
+
