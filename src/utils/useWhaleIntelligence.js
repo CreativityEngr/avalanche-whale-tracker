@@ -225,10 +225,7 @@ async function fetchPayload(timeframe, options = {}) {
 
 function setClientCachedPayload(timeframe, payload) {
   const previousPayload = payloadCache.get(timeframe)?.payload;
-  let normalizedPayload = enforceMovementSummaryHierarchy(
-    timeframe,
-    stampPayloadMovementSummary(payload),
-  );
+  let normalizedPayload = stampPayloadMovementSummary(payload);
   normalizedPayload = {
     ...normalizedPayload,
     price: chooseMarketPrice(
@@ -237,20 +234,23 @@ function setClientCachedPayload(timeframe, payload) {
     ),
   };
   latestMarketPrice = normalizedPayload.price || latestMarketPrice;
-  if (previousPayload?.movementSummary && normalizedPayload?.movementSummary) {
+  if (
+    previousPayload?.movementSummary &&
+    !hasUsableMovementSummary(normalizedPayload?.movementSummary)
+  ) {
     normalizedPayload = {
       ...normalizedPayload,
-      movementSummary: chooseSummary(
-        previousPayload.movementSummary,
-        normalizedPayload.movementSummary,
-      ),
+      movementSummary: previousPayload.movementSummary,
     };
   }
+  normalizedPayload = enforceMovementSummaryHierarchy(timeframe, normalizedPayload);
   payloadCache.set(timeframe, {
     payload: normalizedPayload,
     expiresAt: Date.now() + CLIENT_CACHE_MS,
   });
-  propagateMovementSummaryFloor(timeframe, normalizedPayload.movementSummary);
+  if (hasUsableMovementSummary(normalizedPayload?.movementSummary)) {
+    propagateMovementSummaryFloor(timeframe, normalizedPayload.movementSummary);
+  }
   return normalizedPayload;
 }
 
@@ -413,7 +413,7 @@ function reconcilePayload(previous, next, activeTimeframe) {
       ),
       topAvaxHolders: reconcileRows(previous.topAvaxHolders, next.topAvaxHolders),
       nativeAvaxWhales: reconcileRows(previous.nativeAvaxWhales, next.nativeAvaxWhales),
-      movementSummary: next.movementSummary || previous.movementSummary,
+      movementSummary: next.movementSummary || null,
       accumulationSummary: next.accumulationSummary,
     };
   }
@@ -428,13 +428,21 @@ function reconcilePayload(previous, next, activeTimeframe) {
     nativeAvaxWhales: reconcileRows(previous.nativeAvaxWhales, next.nativeAvaxWhales),
     movementSummary:
       sameTimeframe || selectedPayload
-        ? chooseSummary(previous.movementSummary, next.movementSummary)
+        ? chooseFreshTimeframeSummary(previous.movementSummary, next.movementSummary, sameTimeframe)
         : next.movementSummary || previous.movementSummary,
     accumulationSummary:
       sameTimeframe || selectedPayload
-        ? chooseSummary(previous.accumulationSummary, next.accumulationSummary)
+        ? chooseFreshTimeframeSummary(previous.accumulationSummary, next.accumulationSummary, sameTimeframe)
         : next.accumulationSummary || previous.accumulationSummary,
   };
+}
+
+function chooseFreshTimeframeSummary(previousSummary, nextSummary, sameTimeframe) {
+  if (!sameTimeframe) {
+    return hasUsableMovementSummary(nextSummary) ? nextSummary : nextSummary || null;
+  }
+
+  return chooseSummary(previousSummary, nextSummary);
 }
 
 function chooseMarketPrice(previousPrice, nextPrice) {
